@@ -18,6 +18,10 @@ sealed class Screen(
         fun createRoute(entryId: String): String =
             "journal/observation/${android.net.Uri.encode(entryId)}"
     }
+    data object Games : Screen (
+        destination = "games",
+        title = "Games"
+    )
     data object Map : Screen(
         destination = "map",
         title = "Map"

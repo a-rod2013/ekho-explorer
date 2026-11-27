@@ -51,6 +51,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.fee
 import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.viewmodels.NotificationsViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.viewmodels.notificationsViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.components.AccountMenu
+import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.GamificationMain
 import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.ProfileViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.profileViewModelFactory
 
@@ -127,6 +128,9 @@ private fun AppNavHost(
                     unreadNotifications = unreadNotifications,
                     onMarkAllRead = notificationsViewModel::onMarkAllRead,
                     canMarkAllRead = notificationsState.unreadCount > 0,
+                    onGameClick = {
+                        navController.navigate(Screen.Games.destination)
+                    },
                     onCreateTrailClick = {
                         navController.navigate(Screen.TrailWizard.destination)
                     },
@@ -267,6 +271,10 @@ private fun AppNavHost(
                             navController.navigate(Screen.Species.destination)
                         }
                     )
+                }
+
+                composable(Screen.Games.destination) {
+                    GamificationMain()
                 }
 
                 composable(
