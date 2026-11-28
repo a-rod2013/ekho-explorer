@@ -19,6 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 
+data class JournalMenuSettings(
+    val journalPrivate: Boolean,
+    val busy: Boolean,
+    val message: String?,
+    val onSetPrivate: (Boolean) -> Unit,
+    val onClearPins: () -> Unit,
+    val onMessageShown: () -> Unit,
+)
+
 @Composable
 fun AccountMenu(
     username: String,
@@ -26,9 +35,11 @@ fun AccountMenu(
     modifier: Modifier = Modifier,
     onChangePassword: (() -> Unit)? = null,
     onRequestUsernameChange: (() -> Unit)? = null,
+    journal: JournalMenuSettings? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
+    var confirmingClear by remember { mutableStateOf(false) }
 
     Box(modifier) {
         IconButton(onClick = { expanded = true }, modifier = Modifier.testTag("account-button")) {
@@ -60,12 +71,57 @@ fun AccountMenu(
                     modifier = Modifier.testTag("username-change-item"),
                 )
             }
+
+            if (journal != null) {
+                DropdownMenuItem(
+                    text = { Text("Journal is private") },
+                    trailingIcon = {
+                        androidx.compose.material3.Switch(
+                            checked = journal.journalPrivate,
+                            onCheckedChange = null,
+                            enabled = !journal.busy,
+                        )
+                    },
+                    enabled = !journal.busy,
+                    onClick = { journal.onSetPrivate(!journal.journalPrivate) },
+                    modifier = Modifier.testTag("journal-private-item"),
+                )
+                DropdownMenuItem(
+                    text = { Text("Clear public pins") },
+                    enabled = !journal.busy,
+                    onClick = { expanded = false; confirmingClear = true },
+                    modifier = Modifier.testTag("clear-pins-item"),
+                )
+            }
+
             DropdownMenuItem(
                 text = { Text("Sign out") },
                 onClick = { expanded = false; confirming = true },
                 modifier = Modifier.testTag("sign-out-item"),
             )
         }
+    }
+
+    if (confirmingClear && journal != null) {
+        AlertDialog(
+            onDismissRequest = { confirmingClear = false },
+            title = { Text("Clear public pins?") },
+            text = { Text("This removes your public pins from the map for everyone. Your private pins and your journal stay.") },
+            confirmButton = {
+                TextButton(
+                    onClick = { confirmingClear = false; journal.onClearPins() },
+                    modifier = Modifier.testTag("clear-pins-confirm"),
+                ) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("Cancel") } },
+        )
+    }
+    if (journal?.message != null) {
+        AlertDialog(
+            onDismissRequest = journal.onMessageShown,
+            text = { Text(journal.message, modifier = Modifier.testTag("journal-settings-message")) },
+            confirmButton = { TextButton(onClick = journal.onMessageShown) { Text("OK") } },
+        )
     }
 
     if (confirming) {

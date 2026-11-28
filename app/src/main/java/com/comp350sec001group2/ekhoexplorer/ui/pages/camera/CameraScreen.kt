@@ -89,7 +89,7 @@ fun CameraScreen(
     }
 
     BackHandler(
-        enabled = viewModel.isPosting || viewModel.isSavingJournal
+        enabled = viewModel.isPosting
     ) {
         // Wait for the current save or submission
     }
@@ -102,7 +102,7 @@ fun CameraScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "Capture an observation",
+            text = "Take a photo to post",
             style = MaterialTheme.typography.headlineSmall
         )
 
@@ -132,59 +132,26 @@ fun CameraScreen(
                 minLines = 2
             )
 
-            when {
-                viewModel.isSavingJournal -> {
-                    Text("Saving to journal…")
-                }
-
-                viewModel.journalError != null -> {
-                    Text(
-                        text = viewModel.journalError
-                            ?: "Could not save the journal entry.",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-
-                    OutlinedButton(
-                        onClick = viewModel::retryJournalSave,
-                        enabled = !viewModel.isPosting,
-                    ) {
-                        Text("Retry journal save")
-                    }
-                }
-
-                viewModel.journalSaved -> {
-                    Text("Saved to your private journal. Photos stay on this device.")
-                }
-            }
-
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = { viewModel.postPhoto(photoUri) },
-                    enabled = !viewModel.isPosting &&
-                        !viewModel.posted &&
-                        !viewModel.isSavingJournal &&
-                        viewModel.journalSaved,
+                    enabled = !viewModel.isPosting && !viewModel.posted,
                 ) {
                     Text(if (viewModel.isPosting) "Posting…" else "Post to feed")
                 }
 
                 OutlinedButton(
                     onClick = { openCamera() },
-                    enabled = !viewModel.isPosting &&
-                        !viewModel.isSavingJournal &&
-                        viewModel.journalSaved &&
-                        viewModel.pendingPath == null
+                    enabled = !viewModel.isPosting && viewModel.pendingPath == null
                 ) {
                     Text("Retake")
                 }
 
                 OutlinedButton(
                     onClick = { viewModel.discardPhoto() },
-                    enabled = !viewModel.isPosting &&
-                    !viewModel.isSavingJournal &&
-                    viewModel.journalSaved,
+                    enabled = !viewModel.isPosting,
                 ) {
                     Text("Close")
                 }

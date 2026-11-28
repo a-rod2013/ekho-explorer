@@ -10,10 +10,24 @@ import org.maplibre.android.annotations.Icon
 import org.maplibre.android.annotations.IconFactory
 import com.comp350sec001group2.ekhoexplorer.R
 
-// Creates a colored map marker with a white icon
+private val iconCache = HashMap<String, Icon>()
+
 fun createObservationIcon(
     context: Context,
-    category: ObservationCategory
+    category: ObservationCategory,
+    alpha: Float = 1f,
+    isPrivate: Boolean = false
+): Icon {
+    val key = "${category.name}|${"%.2f".format(alpha)}|$isPrivate"
+    return iconCache.getOrPut(key) { drawObservationIcon(context, category, alpha, isPrivate) }
+}
+
+// Creates a colored map marker with a white icon
+private fun drawObservationIcon(
+    context: Context,
+    category: ObservationCategory,
+    alpha: Float,
+    isPrivate: Boolean
 ): Icon {
     val density = context.resources.displayMetrics.density
     val size = (48 * density).toInt()
@@ -54,6 +68,7 @@ fun createObservationIcon(
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = backgroundColor
         style = Paint.Style.FILL
+        this.alpha = (alpha * 255).toInt().coerceIn(0, 255)
     }
     canvas.drawCircle(
         size / 2f,
@@ -70,7 +85,23 @@ fun createObservationIcon(
         (size + iconSize) / 2
     )
 
+    drawable?.alpha = (alpha * 255).toInt().coerceIn(0, 255)
     drawable?.draw(canvas)
+    if (isPrivate) {
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 3f * density
+            this.alpha = (alpha * 255).toInt().coerceIn(0, 255)
+        }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f - 1.5f * density, ring)
+        val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        val bx = size * 0.80f
+        val by = size * 0.80f
+        canvas.drawCircle(bx, by, 9f * density, badge)
+        badge.color = Color.rgb(60, 60, 60)
+        canvas.drawCircle(bx, by, 5f * density, badge)
+    }
     // Convert the bitmap into a MapLibre marker icon
     return IconFactory.getInstance(context).fromBitmap(bitmap)
 }

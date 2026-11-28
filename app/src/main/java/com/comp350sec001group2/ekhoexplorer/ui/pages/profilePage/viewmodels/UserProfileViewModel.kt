@@ -60,26 +60,17 @@ class UserProfileViewModel(
 
                 loadAvatar()
                 loadUserPosts()
-                observeJournalCount()
+                when (val result = com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VisitorRules.loadVerifiedCount(container.journalCardRepository, targetUserId)) {
+                    is com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Count -> uiState = uiState.copy(verifiedSpecies = result.value)
+                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Private -> uiState = uiState.copy(journalPrivate = true)
+                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Unavailable -> Unit
+                }
 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w("UserProfileViewModel", "Could not load profile for $targetUserId", e)
                 uiState = ProfileUiState(isLoading = false, errorMessage = "Could not load profile.")
-            }
-        }
-    }
-
-    private fun observeJournalCount() {
-        viewModelScope.launch {
-            try {
-                container.journalRepository.observeDrafts(targetUserId).collect { drafts ->
-                    val totalObs = maxOf(drafts.size, uiState.posts.size)
-                    uiState = uiState.copy(observations = totalObs)
-                }
-            } catch (e: Exception) {
-                Log.w("UserProfileViewModel", "Could not observe journal count", e)
             }
         }
     }

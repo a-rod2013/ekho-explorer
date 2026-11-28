@@ -17,6 +17,8 @@ import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.tasks.await
 
+internal fun List<JournalObservation>.newestFirst(): List<JournalObservation> = sortedByDescending { it.observedAt }
+
 data class ObservationEnds(val first: Long?, val last: Long?) {
     companion object {
         fun from(oldest: List<JournalObservation>, newest: List<JournalObservation>, excludeId: String) = ObservationEnds(
@@ -34,9 +36,8 @@ class GetObservationEndsQuery(
     override suspend fun run(db: FirestoreContext): ObservationEnds {
         val base = db.collection(JournalCardFields.USERS, ownerId, JournalObservationFields.COLLECTION)
             .whereEqualTo(JournalObservationFields.CARD_ID, cardId)
-        val oldest = db.getDocuments(base.orderBy(JournalObservationFields.OBSERVED_AT, Query.Direction.ASCENDING), 2, JournalObservationMapper)
-        val newest = db.getDocuments(base.orderBy(JournalObservationFields.OBSERVED_AT, Query.Direction.DESCENDING), 2, JournalObservationMapper)
-        return ObservationEnds.from(oldest, newest, excludeObservationId)
+        val all = db.getDocuments(base, 200, JournalObservationMapper)
+        return ObservationEnds.from(all.sortedBy { it.observedAt }, all.newestFirst(), excludeObservationId)
     }
 }
 

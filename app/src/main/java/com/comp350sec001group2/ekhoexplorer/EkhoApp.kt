@@ -36,8 +36,6 @@ class EkhoApp : Application() {
         }
 
 
-        container.startJournalSync()
-
         if(SEED_SAMPLE_POSTS) {
             container.seedSamplePosts()
         }

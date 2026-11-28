@@ -90,7 +90,6 @@ class FirestoreTrailRepository(
 
     override suspend fun deleteReview(trailId: String, reviewId: String) {
         service.execute(DeleteTrailReviewTransaction(trailId, reviewId, user))
-        // ===== JOURNAL A2: forget the deleted review's cached pictures: begin =====
         byteCache.remove("trails", trailId, "r_$reviewId")
 
         try {

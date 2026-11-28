@@ -30,6 +30,10 @@ import com.comp350sec001group2.ekhoexplorer.Business.Cache.PendingCacheClear
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.SharedPrefsFlagStore
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.TtlTextCache
 import com.comp350sec001group2.ekhoexplorer.Business.Species.SpeciesApiService
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinRepository
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Poll.PollRepository
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FirestorePollRepository
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FirestorePinRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Batches.SeedFeedPostsBatch
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreException
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreService
@@ -43,14 +47,6 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.Fires
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FirestoreUserRelationsRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.NotificationRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.UserRelationsRepository
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalCaptureStoring
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalDatabase
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalIdentity
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalPhotoStorage
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalRepository
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.LocalJournalRepository
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalSyncCoordinator
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalSyncScheduler
 import com.comp350sec001group2.ekhoexplorer.Business.Notifications.NotificationService
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.CachedPhotoRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.FirestorePhotoStore
@@ -67,9 +63,6 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserPro
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfile
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.UpdateUserBioCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
-import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.ObservationRepository
-import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FirestoreObservationRepository
-import com.comp350sec001group2.ekhoexplorer.Business.Photos.FirestoreObservationPhotoStore
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.Firebase
 import com.google.firebase.firestore.firestore
@@ -128,44 +121,6 @@ class AppContainer(
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val journalDatabase = JournalDatabase.create(context)
-
-    val journalPhotoStorage = JournalPhotoStorage(context)
-
-    val journalIdentity = JournalIdentity()
-
-    val journalSyncScheduler = JournalSyncScheduler(context)
-
-    val journalSyncCoordinator = JournalSyncCoordinator(
-        dao = journalDatabase.journalDraftDao(),
-        service = service,
-        identity = journalIdentity,
-    )
-
-    val journalRepository: JournalRepository =
-        LocalJournalRepository(
-            journalDatabase.journalDraftDao(),
-            onDraftChanged = { ownerId ->
-                if (journalIdentity.isCurrentOwner(ownerId)) {
-                    journalSyncScheduler.requestSync(ownerId)
-                }
-            },
-        )
-
-    val journalCaptureStoring = JournalCaptureStoring(
-        repository = journalRepository,
-        photoStorage = journalPhotoStorage,
-        scope = appScope,
-        ownerProvider = {
-            val fireBaseOwner = journalIdentity.currentOwnerId()
-            val activeUser = EhkoCache.activeUser
-
-            fireBaseOwner?. takeIf {
-                activeUser.isSignedIn && activeUser.userId == it
-            }
-        }
-    )
-
     val settingsRepository: SettingsRepository = SharedPrefsSettingsRepository(context)
 
     /** See NotificationService. */
@@ -175,14 +130,11 @@ class AppContainer(
 
     val photoRepository: PhotoRepository = CachedPhotoRepository(FirestorePhotoStore(service), photoCache)
 
-    val observationPhotoRepository: PhotoRepository = CachedPhotoRepository(FirestoreObservationPhotoStore(service))
     val photoPreparer = PhotoPreparer()
 
     val speciesApi = SpeciesApiService(TtlTextCache(byteCache))
 
     val feedRepository: FeedRepository = FirestoreFeedRepository(service, notificationService, photoRepository)
-
-    val observationRepository: ObservationRepository = FirestoreObservationRepository(service)
 
     private val thumbnailLimits = PhotoLimits(maxEdgePx = 480, targetBytes = 30_000, hardCapBytes = 60_000)
     val journalCardRepository: JournalCardRepository = FirestoreJournalCardRepository(
@@ -191,6 +143,10 @@ class AppContainer(
         thumbnailPreparer = PhotoPreparer(AndroidPhotoEncoder(thumbnailLimits), thumbnailLimits),
         byteCache = byteCache,
     )
+
+    val pollRepository: PollRepository = FirestorePollRepository(service)
+
+    val pinRepository: PinRepository = FirestorePinRepository(service)
 
     val userRelationsRepository: UserRelationsRepository = FirestoreUserRelationsRepository(service)
 
@@ -271,33 +227,5 @@ class AppContainer(
 
     private companion object{
         const val TEST_USER_ID = "test-user"
-    }
-    private var previousJournalOwner: String? = null
-
-    private val journalAuthListener =
-        FirebaseAuth.AuthStateListener { auth ->
-            val ownerId = auth.currentUser?.uid
-            val previous = previousJournalOwner
-
-            if (previous != null && previous != ownerId) {
-                journalSyncScheduler.cancel(previous)
-            }
-
-            previousJournalOwner = ownerId
-
-            if (ownerId != null) {
-                journalSyncScheduler.ensurePeriodicSync(ownerId)
-                journalSyncScheduler.requestSync(ownerId)
-            }
-        }
-
-    private var journalSyncStarted = false
-
-    fun startJournalSync() {
-        if (journalSyncStarted) return
-
-        journalSyncStarted = true
-        FirebaseAuth.getInstance()
-            .addAuthStateListener(journalAuthListener)
     }
 }

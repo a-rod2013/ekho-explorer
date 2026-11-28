@@ -17,6 +17,8 @@ class DeleteObservationTransaction(
             ?: throw missingJournal("Observation $observationId")
         val card = tx.readCard(ownerId, observation.cardId) ?: throw missingJournal("Card ${observation.cardId}")
         val photos = if (observation.isPublic) tx.readCardPhotos(ownerId, card.id) else emptyMap()
+        val lastOne = CardMath.remove(card.summary(), remainingFirst, remainingLast) == null
+        val pollToCancel = if (lastOne) tx.readPollToCancel(ownerId, card) else null
 
         for (index in 0 until observation.photoCount) tx.delete(tx.observationPhotoRef(ownerId, observationId, index))   // then writes
         tx.delete(tx.observationRef(ownerId, observationId))
@@ -25,6 +27,7 @@ class DeleteObservationTransaction(
             if (observation.isPublic) tx.delete(tx.pinPhotoRef(observationId))
         }
         tx.removeFromCard(ownerId, card, observationId, observation.isPublic, photos, remainingFirst, remainingLast)
-        return CardMath.remove(card.summary(), remainingFirst, remainingLast) == null
+        pollToCancel?.let { tx.cancelPoll(it) }
+        return lastOne
     }
 }

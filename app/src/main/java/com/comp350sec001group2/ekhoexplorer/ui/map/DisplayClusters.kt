@@ -4,6 +4,7 @@ package com.comp350sec001group2.ekhoexplorer.ui.map
 import android.content.Context
 import android.graphics.PointF
 import org.maplibre.android.annotations.MarkerOptions
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinFade
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import kotlin.math.sqrt
@@ -105,7 +106,11 @@ fun displayClusters(
 
             val icon = createObservationIcon(
                 context = context,
-                category = observation.category
+                category = observation.category,
+                alpha = PinFade.bucket(
+                    PinFade.alphaFor(observation.createdAtMillis, observation.expiresAtMillis, System.currentTimeMillis())
+                ),
+                isPrivate = observation.isPrivate
             )
 
             val marker = map.addMarker(

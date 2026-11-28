@@ -22,7 +22,9 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.JournalObse
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetCardPhotosQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetJournalPhotoQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetObservationEndsQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetJournalPrivateQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetObservationQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetVerifiedCardCountQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetVisitorCardsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.StreamUpdate
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Streams.ObserveCardStream
@@ -59,6 +61,11 @@ class FirestoreJournalCardRepository(
     override fun observeNotes(cardId: String): Flow<StreamUpdate<List<JournalNote>>> = service.stream(ObserveNotesStream(owner(), cardId))
 
     override suspend fun visitorCards(ownerId: String): List<JournalCard> = service.execute(GetVisitorCardsQuery(ownerId))
+
+    override suspend fun visitorVerifiedCount(ownerId: String): Int = service.execute(GetVerifiedCardCountQuery(ownerId))
+
+    override suspend fun visitorCard(ownerId: String, cardId: String): JournalCard? =
+        service.execute(com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetCardQuery(ownerId, cardId))
 
     override suspend fun record(newObservation: NewObservation): String {
         val ownerId = owner()
@@ -127,6 +134,8 @@ class FirestoreJournalCardRepository(
     override suspend fun setJournalPrivate(isPrivate: Boolean) {
         service.execute(SetJournalPrivateCommand(owner(), isPrivate))
     }
+
+    override suspend fun isJournalPrivate(): Boolean = service.execute(GetJournalPrivateQuery(owner()))
 
     override suspend fun clearGlobalPins(): Int = service.execute(ClearGlobalPinsCommand(owner()))
 

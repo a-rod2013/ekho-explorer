@@ -41,6 +41,8 @@ data class ProfileUiState(
     val joinDate: String = "",
     val observations: Int = 0,
     val species: Int = 0,
+    val verifiedSpecies: Int? = null,
+    val journalPrivate: Boolean = false,
     val posts: List<Post> = emptyList(),
     val isLoading: Boolean = true,
     val isSavingBio: Boolean = false,
@@ -64,7 +66,7 @@ class ProfileViewModel(
         SimpleDateFormat("MMMM yyyy", Locale.getDefault())
 
     var uiState by mutableStateOf(ProfileUiState())
-        private var loadedUserId: String? = null
+    private var loadedUserId: String? = null
         private set
 
     fun uploadAvatar(uri: Uri, contentResolver: ContentResolver) {
@@ -219,8 +221,11 @@ class ProfileViewModel(
         viewModelScope.launch {
             EhkoCache.activeUserFlow.collectLatest { activeUser ->
                 if (activeUser.isSignedIn) {
-                    container.journalRepository.observeDrafts(activeUser.userId).collect { drafts ->
-                        uiState = uiState.copy(observations = drafts.size)
+                    container.journalCardRepository.observeCards().collect { update ->
+                        uiState = uiState.copy(
+                            observations = update.value.sumOf { it.observationCount },
+                            verifiedSpecies = update.value.count { it.verified },
+                        )
                     }
                 } else {
                     uiState = uiState.copy(observations = 0)

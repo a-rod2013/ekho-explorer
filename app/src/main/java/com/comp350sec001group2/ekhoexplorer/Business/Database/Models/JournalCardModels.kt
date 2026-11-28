@@ -29,6 +29,8 @@ object JournalCardFields {
     const val CARD_PHOTO_NEXT = "cardPhotoNext"
     const val CREATED_AT = "createdAt"
     const val UPDATED_AT = "updatedAt"
+    const val VERIFICATION_POLL_ID = "verificationPollId"
+    const val VERIFICATION_CLOSED_AT = "verificationClosedAt"
     const val JOURNAL_PRIVATE = "journalPrivate"
 }
 
@@ -93,6 +95,8 @@ data class JournalCard(
     val cardPhotoNext: Int,
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
+    val verificationPollId: String = "",
+    val verificationClosedAt: Long = 0L,
 ) {
     val isUnknown: Boolean get() = CardIds.isUnknown(id)
 }
@@ -168,6 +172,8 @@ object JournalCardMapper : DocumentReader<JournalCard> {
         cardPhotoNext = doc.longOrNull(JournalCardFields.CARD_PHOTO_NEXT)?.toInt() ?: 0,
         createdAtMillis = doc.millis(JournalCardFields.CREATED_AT),
         updatedAtMillis = doc.millis(JournalCardFields.UPDATED_AT),
+        verificationPollId = doc.stringOrNull(JournalCardFields.VERIFICATION_POLL_ID) ?: "",
+        verificationClosedAt = doc.millis(JournalCardFields.VERIFICATION_CLOSED_AT),
     )
 }
 

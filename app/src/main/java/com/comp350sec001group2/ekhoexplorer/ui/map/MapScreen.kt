@@ -53,10 +53,21 @@ import org.maplibre.android.maps.Style
 import java.util.UUID
 import androidx.compose.runtime.rememberCoroutineScope
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalDraft
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.MapBounds
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.MapSpeciesRequest
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinLoadRules
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinSpeciesRules
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinViewport
 import com.comp350sec001group2.ekhoexplorer.EkhoApp
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.runtime.collectAsState
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.collect
@@ -81,12 +92,15 @@ import org.maplibre.android.annotations.Polyline
 fun MapScreen(
     modifier: Modifier = Modifier,
     showSearch: Boolean = false,
-    showFilters: Boolean = false
+    showFilters: Boolean = false,
+    onNewObservation: () -> Unit = {},
+    speciesFilterCardId: String? = null,
+    onOpenCard: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
-    val journalRepository = app.container.journalRepository
-    val journalPhotoStorage = app.container.journalPhotoStorage
+    val pinRepository = app.container.pinRepository
+    val journalPhotos = app.container.journalCardRepository
     val coroutineScope = rememberCoroutineScope()
 
     val activeUser by EhkoCache.activeUserFlow.collectAsState()
@@ -118,6 +132,14 @@ fun MapScreen(
         mutableStateListOf<ObservationMarker>()
     }
 
+    var ownPins by remember { mutableStateOf<List<com.comp350sec001group2.ekhoexplorer.Business.Database.Models.MapPin>>(emptyList()) }
+    var areaPins by remember { mutableStateOf<List<com.comp350sec001group2.ekhoexplorer.Business.Database.Models.MapPin>>(emptyList()) }
+    var shownPins by remember { mutableStateOf<List<com.comp350sec001group2.ekhoexplorer.Business.Database.Models.MapPin>>(emptyList()) }
+    var loadedCells by remember { mutableStateOf<Set<String>?>(null) }
+    var zoomedOut by remember { mutableStateOf(false) }
+    var resumeRevision by remember { mutableStateOf(0) }
+    var speciesFilter by remember(speciesFilterCardId) { mutableStateOf(speciesFilterCardId ?: MapSpeciesRequest.take()) }
+
     // Stores the map search text
     var searchQuery by remember {
         mutableStateOf("")
@@ -136,7 +158,9 @@ fun MapScreen(
 
         val matchesCategory = observation.category in selectedCategories
 
-        matchesSearch && matchesCategory
+        val matchesSpecies = speciesFilter == null || observation.cardId == speciesFilter
+
+        matchesSearch && matchesCategory && matchesSpecies
     }
 
     // Tracks which observation the user selects
@@ -397,11 +421,14 @@ fun MapScreen(
         }
     }
     // Restore saved Journal and Firestore observations
-    LaunchedEffect(activeUser.userId, mapStyleReady) {
+    LaunchedEffect(activeUser.userId, mapStyleReady, resumeRevision) {
 
         if (!mapStyleReady) return@LaunchedEffect
 
         if (!activeUser.isSignedIn) {
+            ownPins = emptyList()
+            areaPins = emptyList()
+            loadedCells = null
             observations.clear()
 
             map?.let { currentMap ->
@@ -420,64 +447,57 @@ fun MapScreen(
             return@LaunchedEffect
         }
 
-        // Load observations from Firestore
-        val firestoreObservations = try {
-            app.container.observationRepository
-                .getObservations(activeUser.userId)
-                .mapNotNull { saved ->
-
-                    val category = runCatching {
-                        ObservationCategory.valueOf(saved.category)
-                    }.getOrNull() ?: return@mapNotNull null
-
-                    ObservationMarker(
-                        id = saved.id,
-                        commonName = saved.commonName,
-                        scientificName = saved.scientificName,
-                        category = category,
-                        description = saved.description,
-                        photoUri = "",
-                        location = LatLng(
-                            saved.latitude,
-                            saved.longitude
-                        )
-                    )
-                }
+        ownPins = try {
+            pinRepository.ownPins()
         } catch (e: Exception) {
-            Log.e("MapObservation", "Failed to load Firestore observations", e)
+            Log.e("MapPins", "Failed to load own pins", e)
             emptyList()
         }
+        loadedCells = null   // the area is read again below
+    }
 
-        // Continue observing local Journal entries
-        journalRepository.observeDrafts(activeUser.userId)
-            .collect { entries ->
+    val resumeOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(resumeOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumeRevision++
+        }
+        resumeOwner.lifecycle.addObserver(observer)
+        onDispose { resumeOwner.lifecycle.removeObserver(observer) }
+    }
 
-                val localObservations = entries.mapNotNull {
-                    it.toObservationMarker()
-                }
+    // Public pins for the cells on screen, 600 ms after the camera stops
+    LaunchedEffect(cameraRevision, mapStyleReady, activeUser.userId, loadedCells) {
+        if (!mapStyleReady || !activeUser.isSignedIn) return@LaunchedEffect
+        val currentMap = map ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(600)
+        val region = currentMap.projection.visibleRegion.latLngBounds
+        val cells = PinViewport.cellsFor(
+            MapBounds(region.latitudeSouth, region.longitudeWest, region.latitudeNorth, region.longitudeEast)
+        )
+        if (cells == null) {
+            zoomedOut = true
+            areaPins = emptyList()
+            loadedCells = emptySet()
+            return@LaunchedEffect
+        }
+        zoomedOut = false
+        if (!PinViewport.needsReload(loadedCells, cells)) return@LaunchedEffect
+        try {
+            areaPins = pinRepository.publicPinsIn(cells)
+            loadedCells = cells
+        } catch (e: Exception) {
+            Log.e("MapPins", "Failed to load public pins for the screen", e)
+            areaPins = emptyList()
+        }
+    }
 
-                // Combine local and Firestore observations
-                // Local entries take priority when IDs match
-                val restoredObservations =
-                    (localObservations + firestoreObservations)
-                        .distinctBy { it.id }
-
-                observations.clear()
-                observations.addAll(restoredObservations)
-
-                // Reset expanded marker state
-                expandedMarkers.clear()
-                expandedCluster = null
-                selectedObservation = null
-
-
-
-                Log.d(
-                    "MapObservation",
-                    "Restored ${localObservations.size} local and " +
-                        "${firestoreObservations.size} Firestore observations"
-                )
-            }
+    LaunchedEffect(ownPins, areaPins) {
+        val pins = PinLoadRules.merge(ownPins, areaPins, System.currentTimeMillis())
+        shownPins = pins
+        observations.clear()
+        observations.addAll(pins.map { it.toObservationMarker(activeUser.userId) })
+        expandedMarkers.clear()
+        expandedCluster = null
     }
 
     // Refresh map markers when search or filters change
@@ -581,6 +601,52 @@ fun MapScreen(
                             )
                         }
                     }
+                    val species = PinSpeciesRules.speciesIn(shownPins)
+                    if (species.isNotEmpty()) {
+                        Text("Show one species", modifier = Modifier.padding(top = AppStyle.dimens.md))
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            species.forEach { item ->
+                                TextButton(onClick = { speciesFilter = item.cardId }) {
+                                    Text("${item.name} (${item.count})")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = AppStyle.dimens.lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(AppStyle.dimens.sm)
+        ) {
+            speciesFilter?.let { id ->
+                val name = shownPins.firstOrNull { it.cardId == id }?.commonName?.ifBlank { null } ?: "one species"
+                androidx.compose.material3.FilterChip(
+                    selected = true,
+                    onClick = { speciesFilter = null },
+                    label = { Text("Showing: $name (tap to clear)") },
+                    modifier = Modifier.testTag("map-species-chip")
+                )
+            }
+            if (zoomedOut) {
+                androidx.compose.material3.Surface(
+                    color = AppStyle.colors.surface,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(AppStyle.dimens.md),
+                    modifier = Modifier.testTag("map-zoom-hint")
+                ) {
+                    Text(
+                        "Zoom in to see other people's observations",
+                        modifier = Modifier.padding(AppStyle.dimens.md),
+                        style = AppStyle.type.caption
+                    )
                 }
             }
         }
@@ -592,144 +658,16 @@ fun MapScreen(
                 .padding(AppStyle.dimens.lg),
             verticalArrangement = Arrangement.spacedBy(AppStyle.dimens.sm)
         ) {
-
-
-
-
-
-            // Add an observation
-            AddMarker(
-                onObservationSaved = {
-                        commonName,
-                        scientificName,
-                        category,
-                        description,
-                        visibility,
-                        photoUri ->
-
-                    // Get the phone's current GPS location
-                    getObservationLocation(context) { location ->
-                        if (location == null) {
-                            Log.e(
-                                "EkhoMap",
-                                "Could not save observation: location unavailable or permission missing"
-                            )
-
-                            return@getObservationLocation
-                        }
-
-                        // Create the observation
-                        val observation = ObservationMarker(
-                            id = UUID.randomUUID().toString(),
-                            commonName = commonName,
-                            scientificName = scientificName,
-                            category = category,
-                            description = description,
-                            photoUri = photoUri.toString(),
-                            location = location
-                        )
-
-                        // Save the observation in memory
-                        observations.add(observation)
-                        // Save the observation to the user's Journal
-                        val user = EhkoCache.activeUser
-
-                        if (user.isSignedIn) {
-                            coroutineScope.launch {
-                                try {
-                                    // Save the observation and photo to Firestore
-                                    try {
-                                        val photos = app.container.photoPreparer.prepare(
-                                            listOf {
-                                                context.contentResolver.openInputStream(photoUri)
-                                                    ?: throw IllegalStateException("Could not open observation photo")
-                                            }
-                                        )
-
-                                        app.container.observationRepository.addObservation(
-                                            observationId = observation.id,
-                                            userId = user.userId,
-                                            commonName = commonName,
-                                            scientificName = scientificName,
-                                            category = category.name,
-                                            description = description,
-                                            visibility = visibility,
-                                            latitude = location.latitude,
-                                            longitude = location.longitude,
-                                            photos = photos
-                                        )
-
-                                        Log.d("MapObservation", "Observation saved to Firestore: ${observation.id}")
-                                    } catch (e: Exception) {
-                                        Log.e("MapObservation", "Failed to save observation to Firestore", e)
-                                    }
-                                    // Import the observation photo into Journal storage
-                                    val savedPhotoPath = journalPhotoStorage.importPhoto(
-                                        ownerId = user.userId,
-                                        source = photoUri
-                                    )
-
-                                    // Create the Journal entry
-                                    val timestamp = System.currentTimeMillis()
-
-                                    val journalEntry = JournalDraft(
-                                        id = observation.id,
-                                        ownerId = user.userId,
-                                        title = commonName,
-                                        notes = buildString {
-                                            appendLine("Scientific name: $scientificName")
-                                            appendLine("Category: $category")
-                                            appendLine("Description: $description")
-                                            appendLine("Location: ${location.latitude}, ${location.longitude}")
-                                        }.trimEnd(),
-                                        photoPaths = listOf(savedPhotoPath),
-                                        createdAtMillis = timestamp,
-                                        updatedAtMillis = timestamp
-                                    )
-
-                                    // Save the entry to Room
-                                    journalRepository.saveDraft(journalEntry)
-
-                                    Log.d(
-                                        "MapJournal",
-                                        "Journal entry saved: ${journalEntry.id}"
-                                    )
-
-                                } catch (e: Exception) {
-                                    Log.e(
-                                        "MapJournal",
-                                        "Failed to save observation to Journal",
-                                        e
-                                    )
-                                }
-                            }
-                        } else {
-                            Log.w(
-                                "MapJournal",
-                                "Observation not saved to Journal: user is signed out"
-                            )
-                        }
-
-
-
-                        // Move the camera to the observation
-                        map?.animateCamera(
-                            CameraUpdateFactory.newLatLngZoom(
-                                observation.location,
-                                16.0
-                            )
-                        )
-
-                        Log.d(
-                            "EkhoMap",
-                            "Saved ${observation.displayName} at " +
-                                "${location.latitude}, ${location.longitude}"
-                        )
-                    }
-                }
-            )
-
-
+            FloatingActionButton(
+                onClick = onNewObservation,
+                containerColor = AppStyle.colors.accent,
+                contentColor = AppStyle.colors.onAccent,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PhotoCamera,
+                    contentDescription = "New observation"
+                )
+            }
         }
         // My Location button
         IconButton(
@@ -755,12 +693,19 @@ fun MapScreen(
                 imageVector = Icons.Filled.MyLocation,
                 contentDescription = "My Location"
             )
-    }
+        }
         // Show details for the selected observation
         selectedObservation?.let { observation ->
             ObservationDetails(
                 observation = observation,
-                photoRepository = app.container.observationPhotoRepository,
+                loadPhoto = { pin ->
+                    val own = runCatching { pinRepository.pinPhoto(pin.id) }.getOrNull()
+                    own ?: if (pin.isOwn) runCatching { journalPhotos.observationPhoto(pin.id, 0) }.getOrNull() else null
+                },
+                onOpenCard = { id ->
+                    selectedObservation = null
+                    onOpenCard(id)
+                },
                 onDismiss = {
                     selectedObservation = null
                 }

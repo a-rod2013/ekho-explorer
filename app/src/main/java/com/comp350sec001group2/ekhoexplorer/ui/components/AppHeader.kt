@@ -75,9 +75,7 @@ fun AppHeader(
         ) {
             when (pageTitle) {
                 "Field Journal" -> {
-                    Button(onClick = onSpeciesClick) {
-                        Text("Species Search")
-                    }
+                    //removed button
                 }
 
                 "All Trails" -> {

@@ -13,4 +13,9 @@ object PostFields {
 
     const val PHOTO_COUNT = "photoCount"
     const val CREATED_AT = "createdAt"
+
+    /** Absent on normal posts. */
+    const val TYPE = "type"
+    const val POLL_ID = "pollId"
+    const val TYPE_VERIFICATION = "verification"
 }
