@@ -1,5 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import androidx.compose.ui.platform.testTag
+import com.comp350sec001group2.ekhoexplorer.ui.components.AccountMenu
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -307,10 +309,9 @@ fun ProfileScreenContent(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ProfileStat(
-                        count = uiState.observations,
-                        label = "Observations"
-                    )
+                    uiState.verifiedSpecies?.let { verified ->
+                        ProfileStat(count = verified, label = "Verified species", modifier = Modifier.testTag("profile-verified-species"))
+                    }
 
 //                    ProfileStat(
 //                        count = uiState.species,

@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import androidx.compose.ui.platform.testTag
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,7 +69,8 @@ import kotlin.coroutines.cancellation.CancellationException
 fun UserProfileScreen(
     userId: String,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSpeciesCards: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
@@ -86,6 +88,7 @@ fun UserProfileScreen(
             uiState = uiState,
             onBack = onBack,
             onPostClick = { post -> selectedPost = post },
+            onOpenSpeciesCards = onOpenSpeciesCards,
             modifier = modifier
         )
 
@@ -133,7 +136,8 @@ fun UserProfileScreenContent(
     uiState: ProfileUiState,
     onBack: () -> Unit,
     onPostClick: (Post) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSpeciesCards: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -240,10 +244,22 @@ fun UserProfileScreenContent(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ProfileStat(
-                        count = uiState.observations,
-                        label = "Observations"
-                    )
+                    val verified = uiState.verifiedSpecies
+                    when {
+                        uiState.journalPrivate -> Text(
+                            text = "This journal is private",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppStyle.colors.textSecondary,
+                            modifier = Modifier.testTag("profile-journal-private")
+                        )
+                        verified != null -> {
+                            ProfileStat(count = verified, label = "Verified species", modifier = Modifier.testTag("profile-verified-species"))
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onOpenSpeciesCards,
+                                modifier = Modifier.testTag("species-cards-button")
+                            ) { Text("Species cards") }
+                        }
+                    }
                 }
             }
 

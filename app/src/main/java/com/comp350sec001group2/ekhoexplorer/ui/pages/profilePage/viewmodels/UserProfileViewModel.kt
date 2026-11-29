@@ -63,12 +63,34 @@ class UserProfileViewModel(
 
                 loadAvatar()
                 loadUserPosts()
+                when (
+                    val result = com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VisitorRules.loadVerifiedCount(
+                        container.journalCardRepository,
+                        targetUserId
+                    )
+                ) {
+                    is com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Count ->
+                        uiState = uiState.copy(verifiedSpecies = result.value)
+
+                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Private ->
+                        uiState = uiState.copy(journalPrivate = true)
+
+                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Unavailable ->
+                        Unit
+                }
 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("UserProfileViewModel", "Could not load profile for $targetUserId", e)
-                uiState = ProfileUiState(isLoading = false, errorMessage = "Could not load profile.")
+                Log.w(
+                    "UserProfileViewModel",
+                    "Could not load profile for $targetUserId",
+                    e
+                )
+                uiState = ProfileUiState(
+                    isLoading = false,
+                    errorMessage = "Could not load profile."
+                )
             }
         }
     }
@@ -96,7 +118,9 @@ class UserProfileViewModel(
                     upCount = (post.upCount + upDelta).coerceAtLeast(0),
                     downCount = (post.downCount + downDelta).coerceAtLeast(0)
                 )
-            } else post
+            } else {
+                post
+            }
         }
 
         uiState = uiState.copy(posts = updatedPosts)
@@ -104,12 +128,17 @@ class UserProfileViewModel(
         viewModelScope.launch {
             try {
                 container.feedRepository.vote(postId, vote)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w("UserProfileViewModel", "Could not vote on post $postId", e)
+                Log.w(
+                    "UserProfileViewModel",
+                    "Could not vote on post $postId",
+                    e
+                )
             }
         }
     }
-
     private suspend fun loadAvatar() {
         try {
             val avatar = container.getUserAvatar(targetUserId)

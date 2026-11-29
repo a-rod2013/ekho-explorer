@@ -33,7 +33,10 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.Fee
 import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.feedViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import com.comp350sec001group2.ekhoexplorer.ui.theme.EkhoExplorerTheme
-import com.comp350sec001group2.ekhoexplorer.ui.components.ObservationActionButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
 
 @Composable
 fun FeedScreen(
@@ -43,6 +46,7 @@ fun FeedScreen(
     onOpenNotifications: () -> Unit = {},
     onSignOut: (() -> Unit)? = null,
     onUserClick: (userId: String) -> Unit = {},
+    onNewPost: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val unreadNotifications by viewModel.unreadNotifications.collectAsStateWithLifecycle()
@@ -65,10 +69,13 @@ fun FeedScreen(
             onSignOut = onSignOut,
             onUserClick = onUserClick,
             actionButton = {
-                ObservationActionButton(
-                    publishToFeed = true,
-                    onSaved = { viewModel.onRefresh() }
-                )
+                FloatingActionButton(
+                    onClick = onNewPost,
+                    containerColor = AppStyle.colors.accent,
+                    contentColor = AppStyle.colors.onAccent,
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "New post")
+                }
             },
         )
     }
@@ -139,6 +146,28 @@ fun FeedScreenContent(
                     }
                 }
                 items(items = uiState.posts, key = { it.id }) { post ->
+                    if (post.isVerification) {
+                        com.comp350sec001group2.ekhoexplorer.ui.pages.journal.components.VerificationPostCard(
+                            post = post,
+                            header = {
+                                com.comp350sec001group2.ekhoexplorer.ui.components.PostHeaderRow(
+                                    avatarUrl = post.avatarUrl,
+                                    username = post.username,
+                                    userId = post.userId,
+                                    onUserClick = onUserClick,
+                                ) {
+                                    com.comp350sec001group2.ekhoexplorer.ui.components.PostMenu(
+                                        username = post.username,
+                                        isOwner = post.userId.isNotEmpty() && post.userId == uiState.currentUserId,
+                                        onDelete = { onDeletePost(post.id) },
+                                        onHideUser = { onHideUser(post.userId) },
+                                        onBlockUser = { onBlockUser(post.userId) },
+                                    )
+                                }
+                            },
+                        )
+                        return@items
+                    }
                     PostCard(
                         post = post,
                         onVote = { vote -> onVote(post.id, vote) },
