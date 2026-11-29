@@ -8,7 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import org.maplibre.android.annotations.Icon
+import org.maplibre.android.annotations.Icon as MapIcon
 import org.maplibre.android.annotations.IconFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -50,8 +49,6 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
-import java.util.UUID
-import androidx.compose.runtime.rememberCoroutineScope
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.MapBounds
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.MapSpeciesRequest
@@ -59,7 +56,6 @@ import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinLoadRules
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinSpeciesRules
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinViewport
 import com.comp350sec001group2.ekhoexplorer.EkhoApp
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
@@ -69,8 +65,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.runtime.collectAsState
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.flow.collect
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.lifecycle.Lifecycle
@@ -101,7 +95,6 @@ fun MapScreen(
     val app = context.applicationContext as EkhoApp
     val pinRepository = app.container.pinRepository
     val journalPhotos = app.container.journalCardRepository
-    val coroutineScope = rememberCoroutineScope()
 
     val activeUser by EhkoCache.activeUserFlow.collectAsState()
 
@@ -127,7 +120,7 @@ fun MapScreen(
         mutableStateOf<LatLng?>(null)
     }
 
-    // Stores observations added during this session
+    // Stores observations loaded from journal and public map pins
     val observations = remember {
         mutableStateListOf<ObservationMarker>()
     }
@@ -716,7 +709,7 @@ fun MapScreen(
 
 
 // Creates the red icon for the user's location
-private fun createUserLocationIcon(context: android.content.Context): Icon {
+private fun createUserLocationIcon(context: android.content.Context): MapIcon {
     val size = 64
 
     val bitmap = Bitmap.createBitmap(
