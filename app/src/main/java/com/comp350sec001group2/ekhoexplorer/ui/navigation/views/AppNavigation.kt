@@ -212,6 +212,7 @@ private fun AppNavHost(
                         Screen.Profile.destination -> "Profile"
                         Screen.VisitorJournal.destination -> "Species Cards"
                         Screen.VisitorCard.destination -> "Species Card"
+                        Screen.Games.destination -> "Games"
                         else -> null
                     },
                     onBackClick = if (
@@ -223,7 +224,8 @@ private fun AppNavHost(
                         currentDestination == Screen.AllTrails.destination ||
                         currentDestination == Screen.TrailDetail.destination ||
                         currentDestination == Screen.VisitorJournal.destination ||
-                        currentDestination == Screen.VisitorCard.destination
+                        currentDestination == Screen.VisitorCard.destination ||
+                        currentDestination == Screen.Games.destination
                     ) {
                         { navController.popBackStack() }
                     } else {

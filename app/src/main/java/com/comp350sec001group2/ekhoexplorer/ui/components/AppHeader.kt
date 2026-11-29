@@ -77,6 +77,7 @@ fun AppHeader(
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
+            android.util.Log.d("PageTitle", "pageTitle = $pageTitle")
             when (pageTitle) {
                 "Field Journal" -> {
                     Button(
