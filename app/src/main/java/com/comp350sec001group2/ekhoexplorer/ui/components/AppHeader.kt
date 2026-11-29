@@ -83,7 +83,7 @@ fun AppHeader(
                         Text("Species Search")
                     }
                     Button(
-                        modifier = Modifier.padding(3.dp),
+                        modifier = Modifier.padding(horizontal = 3.dp),
                         onClick = onGameClick
                     ) {
                         Icon(
@@ -92,6 +92,8 @@ fun AppHeader(
                         )
                     }
                 }
+
+                ""
 
                 "All Trails" -> {
                     Button(
