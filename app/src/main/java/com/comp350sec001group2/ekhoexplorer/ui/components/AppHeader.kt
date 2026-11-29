@@ -79,9 +79,6 @@ fun AppHeader(
         ) {
             when (pageTitle) {
                 "Field Journal" -> {
-                    Button(onClick = onSpeciesClick) {
-                        Text("Species Search")
-                    }
                     Button(
                         modifier = Modifier.padding(horizontal = 3.dp),
                         onClick = onGameClick
@@ -92,8 +89,6 @@ fun AppHeader(
                         )
                     }
                 }
-
-                ""
 
                 "All Trails" -> {
                     Button(

@@ -20,8 +20,11 @@ data class Post(
     /** Photos stored in Firestore for this post. 0 for posts that use [imageUrls] instead. */
     val photoCount: Int = 0,
 
+    val type: String = "",
+    val pollId: String = "",
     val createdAtMillis: Long = 0L,
 ) {
+    val isVerification: Boolean get() = type == PostFields.TYPE_VERIFICATION && pollId.isNotBlank()
     /** Returns the post after the user taps [tapped], Tapping the active vote clears it. */
     fun withVote(tapped: Vote): Post {
         if(tapped == Vote.NONE) return this

@@ -45,6 +45,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.createPost.viewmodels.NewPo
 import com.comp350sec001group2.ekhoexplorer.ui.pages.createPost.viewmodels.newPostViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 /**
  * creates a feed post with a caption and up to 5 photos
@@ -52,9 +53,18 @@ import androidx.compose.runtime.getValue
 @Composable
 fun NewPostScreen(
     onBack: () -> Unit,
+    initialCaption: String = "",
     viewModel: NewPostViewModel = viewModel(factory = newPostViewModelFactory),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var captionApplied by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!captionApplied && initialCaption.isNotEmpty() && viewModel.state.value.caption.isEmpty()) {
+            viewModel.onCaptionChange(initialCaption)
+        }
+        captionApplied = true
+    }
+
     val snackbar = remember { SnackbarHostState() }
     val d = AppStyle.dimens
 

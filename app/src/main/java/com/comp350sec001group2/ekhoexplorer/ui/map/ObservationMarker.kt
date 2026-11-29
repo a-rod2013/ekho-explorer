@@ -18,7 +18,12 @@ data class ObservationMarker(
     val category: ObservationCategory,    // Plant, animal, insect, or fungi
     val description: String,              // Observation details
     val photoUri: String,                 // Location of the photo
-    val location: LatLng                  // GPS coordinates
+    val location: LatLng,                 // GPS coordinates
+    val isPrivate: Boolean = false,       // A private pin: only its owner sees it
+    val isOwn: Boolean = true,            // Whether the signed-in user made it
+    val cardId: String = "",              // The species card id (the taxon id), for the species filter
+    val createdAtMillis: Long = 0L,       // When the pin was made (0 = unknown, never fades)
+    val expiresAtMillis: Long = 0L,       // When it expires
 ) {
     // Name displayed on the map marker
     val displayName: String

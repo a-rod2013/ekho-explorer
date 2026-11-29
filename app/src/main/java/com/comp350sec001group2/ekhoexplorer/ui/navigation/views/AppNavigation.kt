@@ -33,7 +33,9 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.auth.viewmodels.sessionView
 import com.comp350sec001group2.ekhoexplorer.ui.pages.auth.views.SplashScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.camera.CameraScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.createPost.views.NewPostScreen
-import com.comp350sec001group2.ekhoexplorer.ui.pages.journalHub.views.FieldJournalScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.journal.views.CardDetailScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.journal.views.JournalScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.journal.views.ObservationComposerScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.views.NotificationsScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.trailDetail.views.TrailDetailScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.trailWizard.views.TrailEditScreen
@@ -45,7 +47,6 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.auth.views.ForgotPasswordSc
 import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views.UsernameChangeScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views.ProfileScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views.UserProfileScreen
-import com.comp350sec001group2.ekhoexplorer.ui.pages.journalHub.views.ObservationDetailsScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.FeedViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.feedViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.viewmodels.NotificationsViewModel
@@ -94,6 +95,10 @@ private fun AppNavHost(
     val feedViewModel: FeedViewModel = viewModel(factory = feedViewModelFactory)
     val unreadNotifications by feedViewModel.unreadNotifications
         .collectAsStateWithLifecycle()
+
+    val privacyViewModel: com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.JournalPrivacyViewModel =
+        viewModel(factory = com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.journalPrivacyViewModelFactory)
+    val privacyState by privacyViewModel.state.collectAsStateWithLifecycle()
 
     var showSpeciesSearch by remember { mutableStateOf(false) }
     var showMapSearch by remember { mutableStateOf(false) }
@@ -154,7 +159,15 @@ private fun AppNavHost(
                                 },
                                 onRequestUsernameChange = {
                                     navController.navigate(Screen.UsernameChange.destination)
-                                }
+                                },
+                                journal = com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings(
+                                    journalPrivate = privacyState.journalPrivate,
+                                    busy = privacyState.busy,
+                                    message = privacyState.message,
+                                    onSetPrivate = privacyViewModel::onSetPrivate,
+                                    onClearPins = privacyViewModel::onClearPins,
+                                    onMessageShown = privacyViewModel::onMessageShown,
+                                )
                             )
                         }
                     } else {
@@ -163,13 +176,6 @@ private fun AppNavHost(
 
                     onSearchClick = {
                         when (currentDestination) {
-                            Screen.ObservationDetails.destination -> {
-                                navController.popBackStack(
-                                    route = Screen.Journal.destination,
-                                    inclusive = false,
-                                )
-                            }
-
                             Screen.Species.destination -> {
                                 showSpeciesSearch = !showSpeciesSearch
                             }
@@ -193,7 +199,8 @@ private fun AppNavHost(
                     isFeed = currentDestination == Screen.Feed.destination,
                     pageTitle = when (currentDestination) {
                         Screen.Journal.destination -> "Field Journal"
-                        Screen.ObservationDetails.destination -> "Observation Details"
+                        Screen.JournalCard.destination -> "Species Card"
+                        Screen.JournalNew.destination -> "New Observation"
                         Screen.Species.destination -> "Species Search"
                         Screen.SpeciesDetails.destination -> "Species Details"
                         Screen.Map.destination -> "Map"
@@ -203,15 +210,20 @@ private fun AppNavHost(
                         Screen.AllTrails.destination -> "All Trails"
                         Screen.TrailDetail.destination -> "Trail Details"
                         Screen.Profile.destination -> "Profile"
+                        Screen.VisitorJournal.destination -> "Species Cards"
+                        Screen.VisitorCard.destination -> "Species Card"
                         else -> null
                     },
                     onBackClick = if (
                         currentDestination == Screen.Species.destination ||
-                        currentDestination == Screen.ObservationDetails.destination ||
+                        currentDestination == Screen.JournalCard.destination ||
+                        currentDestination == Screen.JournalNew.destination ||
                         currentDestination == Screen.Notifications.destination ||
                         currentDestination == Screen.SpeciesDetails.destination ||
                         currentDestination == Screen.AllTrails.destination ||
-                        currentDestination == Screen.TrailDetail.destination
+                        currentDestination == Screen.TrailDetail.destination ||
+                        currentDestination == Screen.VisitorJournal.destination ||
+                        currentDestination == Screen.VisitorCard.destination
                     ) {
                         { navController.popBackStack() }
                     } else {
@@ -259,17 +271,19 @@ private fun AppNavHost(
                 route = MAIN_ROUTE
             ) {
 
-                // Field Journal
                 composable(Screen.Journal.destination) {
-                    FieldJournalScreen(
-                        onOpenObservation = { entryId ->
-                            navController.navigate(
-                                Screen.ObservationDetails.createRoute(entryId)
-                            )
+                    JournalScreen(
+                        onOpenCard = { cardId ->
+                            navController.navigate(Screen.JournalCard.route(cardId))
+                        },
+                        onNewObservation = {
+                            navController.navigate(Screen.JournalNew.destination) {
+                                launchSingleTop = true
+                            }
                         },
                         onOpenSpecies = {
                             navController.navigate(Screen.Species.destination)
-                        }
+                        },
                     )
                 }
 
@@ -278,22 +292,42 @@ private fun AppNavHost(
                 }
 
                 composable(
-                    route = Screen.ObservationDetails.destination,
+                    route = Screen.JournalCard.destination,
                     arguments = listOf(
-                        navArgument("entryId") {
+                        navArgument("cardId") {
                             type = NavType.StringType
                         }
                     ),
-                ) { detailsEntry ->
-                    val entryId = requireNotNull(
-                        detailsEntry.arguments?.getString("entryId")
-                    )
-
-                    ObservationDetailsScreen(
-                        entryId =  entryId,
-                        onBack = {
-                            navController.popBackStack()
+                ) { cardEntry ->
+                    val cardId = requireNotNull(cardEntry.arguments?.getString("cardId"))
+                    CardDetailScreen(
+                        cardId = cardId,
+                        onBack = { navController.popBackStack() },
+                        onShare = { caption ->
+                            navController.navigate(Screen.NewPost.route(caption)) {
+                                launchSingleTop = true
+                            }
                         },
+                        onShowOnMap = { id ->
+                            com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.MapSpeciesRequest.set(id)
+                            navController.navigate(Screen.Map.destination) {
+                                popUpTo(Screen.Map.destination) { saveState = false }
+                                launchSingleTop = true
+                                restoreState = false
+                            }
+                        },
+                    )
+                }
+
+                composable(Screen.JournalNew.destination) {
+                    ObservationComposerScreen(
+                        onSaved = { cardId ->
+                            // Replace the form with the card it saved to, so Back returns to the journal.
+                            navController.navigate(Screen.JournalCard.route(cardId)) {
+                                popUpTo(Screen.JournalNew.destination) { inclusive = true }
+                            }
+                        },
+                        onBack = { navController.popBackStack() },
                     )
                 }
 
@@ -301,7 +335,15 @@ private fun AppNavHost(
                 composable(Screen.Map.destination) {
                     MapScreen(
                         showSearch = showMapSearch,
-                        showFilters = showMapFilters
+                        showFilters = showMapFilters,
+                        onNewObservation = {
+                            navController.navigate(Screen.JournalNew.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenCard = { cardId ->
+                            navController.navigate(Screen.JournalCard.route(cardId))
+                        },
                     )
                 }
 
@@ -408,6 +450,7 @@ private fun AppNavHost(
                         onSignOut = onSignOut,
                         onUserClick = { userId ->
                             val activeUserId = EhkoCache.activeUser.userId
+
                             if (activeUserId.isNotBlank() && userId == activeUserId) {
                                 navController.navigate(Screen.Profile.destination) {
                                     launchSingleTop = true
@@ -417,7 +460,12 @@ private fun AppNavHost(
                                     Screen.UserProfile.route(userId)
                                 )
                             }
-                        }
+                        },
+                        onNewPost = {
+                            navController.navigate(Screen.NewPost.route()) {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
 
@@ -457,11 +505,20 @@ private fun AppNavHost(
                 }
 
                 // New Post
-                composable(Screen.NewPost.destination) {
+                composable(
+                    route = Screen.NewPost.destination,
+                    arguments = listOf(
+                        navArgument("caption") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        }
+                    ),
+                ) { postEntry ->
                     NewPostScreen(
                         onBack = {
                             navController.popBackStack()
-                        }
+                        },
+                        initialCaption = postEntry.arguments?.getString("caption").orEmpty(),
                     )
                 }
 
@@ -485,7 +542,32 @@ private fun AppNavHost(
                     val userId = entry.arguments?.getString("userId").orEmpty()
                     UserProfileScreen(
                         userId = userId,
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        onOpenSpeciesCards = { navController.navigate(Screen.VisitorJournal.route(userId)) },
+                    )
+                }
+
+                composable(
+                    route = Screen.VisitorJournal.destination,
+                    arguments = listOf(navArgument("userId") { type = NavType.StringType }),
+                ) { entry ->
+                    val ownerId = entry.arguments?.getString("userId").orEmpty()
+                    com.comp350sec001group2.ekhoexplorer.ui.pages.journal.views.VisitorJournalScreen(
+                        ownerId = ownerId,
+                        onOpenCard = { cardId -> navController.navigate(Screen.VisitorCard.route(ownerId, cardId)) },
+                    )
+                }
+
+                composable(
+                    route = Screen.VisitorCard.destination,
+                    arguments = listOf(
+                        navArgument("userId") { type = NavType.StringType },
+                        navArgument("cardId") { type = NavType.StringType },
+                    ),
+                ) { entry ->
+                    com.comp350sec001group2.ekhoexplorer.ui.pages.journal.views.VisitorCardScreen(
+                        ownerId = entry.arguments?.getString("userId").orEmpty(),
+                        cardId = entry.arguments?.getString("cardId").orEmpty(),
                     )
                 }
 
