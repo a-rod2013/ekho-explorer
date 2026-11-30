@@ -38,6 +38,11 @@ sealed class Screen(
             "journal/user/${android.net.Uri.encode(userId)}/card/${android.net.Uri.encode(cardId)}"
     }
 
+    data object Games : Screen (
+        destination = "games",
+        title = "Games"
+    )
+
     data object Map : Screen(
         destination = "map",
         title = "Map"

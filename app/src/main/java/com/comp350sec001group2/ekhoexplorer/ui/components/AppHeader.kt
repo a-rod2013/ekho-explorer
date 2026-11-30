@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -19,11 +20,14 @@ import androidx.compose.ui.Modifier
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun AppHeader(
     onSpeciesClick: () -> Unit,
     onNotificationsClick: () -> Unit,
+    onGameClick: () -> Unit,
     onSignOut: () -> Unit,
     onSearchClick: () -> Unit,
     onMapSearchClick: () -> Unit,
@@ -73,9 +77,18 @@ fun AppHeader(
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
+            android.util.Log.d("PageTitle", "pageTitle = $pageTitle")
             when (pageTitle) {
                 "Field Journal" -> {
-                    //removed button
+                    Button(
+                        modifier = Modifier.padding(horizontal = 3.dp),
+                        onClick = onGameClick
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SportsEsports,
+                            contentDescription = "Games"
+                        )
+                    }
                 }
 
                 "All Trails" -> {
