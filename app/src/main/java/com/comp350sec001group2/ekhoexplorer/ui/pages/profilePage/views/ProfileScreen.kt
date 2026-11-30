@@ -309,6 +309,16 @@ fun ProfileScreenContent(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    ProfileStat(
+                        count = uiState.followerCount,
+                        label = "Followers"
+                    )
+
+                    ProfileStat(
+                        count = uiState.followingCount,
+                        label = "Following"
+                    )
+
                     uiState.verifiedSpecies?.let { verified ->
                         ProfileStat(count = verified, label = "Verified species", modifier = Modifier.testTag("profile-verified-species"))
                     }
@@ -595,7 +605,7 @@ private fun ProfilePostThumbnail(
 
 @Composable
 fun ProfileStat(
-    count: Int,
+    count: Int?,
     label: String,
     modifier: Modifier = Modifier
 ) {
@@ -605,7 +615,7 @@ fun ProfileStat(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = count.toString(),
+            text = count?.toString() ?: "—",
             style = MaterialTheme.typography.titleLarge,
             color = AppStyle.colors.textPrimary
         )

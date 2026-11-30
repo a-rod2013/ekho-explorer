@@ -32,6 +32,10 @@ class UserProfileViewModel(
     var uiState by mutableStateOf(ProfileUiState())
         private set
 
+    val canFollow: Boolean
+        get() = EhkoCache.activeUser.isSignedIn &&
+            EhkoCache.activeUser.userId != targetUserId
+
     init {
         loadProfile()
     }
@@ -61,6 +65,7 @@ class UserProfileViewModel(
                     isLoading = false
                 )
 
+                loadFollowInfo()
                 loadAvatar()
                 loadUserPosts()
                 when (
@@ -94,7 +99,72 @@ class UserProfileViewModel(
             }
         }
     }
+    private suspend fun loadFollowInfo() {
+        try {
+            val following = if (canFollow) {
+                container.followRepository.isFollowing(targetUserId)
+            } else {
+                null
+            }
 
+            uiState = uiState.copy(isFollowing = following)
+
+            val stats = container.followRepository.getStats(targetUserId)
+
+            uiState = uiState.copy(
+                followerCount = stats.followers,
+                followingCount = stats.following,
+                followErrorMessage = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("UserProfileViewModel", "Could not load follow information", e)
+
+            uiState = uiState.copy(
+                followErrorMessage = "Could not load follow information."
+            )
+        }
+    }
+
+    fun toggleFollow() {
+        if (!canFollow || uiState.isUpdatingFollow || uiState.isLoading) return
+
+        val currentlyFollowing = uiState.isFollowing ?: return
+        val newFollowing = !currentlyFollowing
+
+        uiState = uiState.copy(
+            isUpdatingFollow = true,
+            followErrorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                container.followRepository.setFollowing(
+                    targetUserId,
+                    newFollowing
+                )
+
+                uiState = uiState.copy(
+                    isFollowing = newFollowing,
+                    followerCount = null
+                )
+
+                loadFollowInfo()
+
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("UserProfileViewModel", "Could not update follow", e)
+
+                uiState = uiState.copy(
+                    followErrorMessage = "Could not update follow. Please try again."
+                )
+            } finally {
+                uiState = uiState.copy(isUpdatingFollow = false)
+            }
+        }
+    }
     fun onPostVote(postId: String, vote: Vote) {
         val currentPosts = uiState.posts
         val targetPost = currentPosts.firstOrNull { it.id == postId } ?: return
