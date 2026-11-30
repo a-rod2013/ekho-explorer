@@ -138,12 +138,20 @@ fun MapScreen(
         mutableStateOf("")
     }
 
-// Stores the selected observation categories
     var selectedCategories by remember {
         mutableStateOf(ObservationCategory.values().toSet())
     }
 
-// Observations that match the current search and category filters
+// Controls whose pins appear on the map
+    var showMyPins by remember {
+        mutableStateOf(true)
+    }
+
+    var showOtherUsersPins by remember {
+        mutableStateOf(true)
+    }
+
+// Observations that match the current search and filters
     val filteredObservations = observations.filter { observation ->
         val matchesSearch =
             observation.commonName.contains(searchQuery, ignoreCase = true) ||
@@ -153,7 +161,13 @@ fun MapScreen(
 
         val matchesSpecies = speciesFilter == null || observation.cardId == speciesFilter
 
-        matchesSearch && matchesCategory && matchesSpecies
+        val matchesOwner = if (observation.isOwn) {
+            showMyPins
+        } else {
+            showOtherUsersPins
+        }
+
+        matchesSearch && matchesCategory && matchesSpecies && matchesOwner
     }
 
     // Tracks which observation the user selects
@@ -593,6 +607,32 @@ fun MapScreen(
                                 }
                             )
                         }
+                    }
+
+
+                    Text(
+                        "Filter by user",
+                        modifier = Modifier.padding(top = AppStyle.dimens.md)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = showMyPins,
+                            onCheckedChange = { showMyPins = it }
+                        )
+                        Text("My pins")
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = showOtherUsersPins,
+                            onCheckedChange = { showOtherUsersPins = it }
+                        )
+                        Text("Other users' pins")
                     }
                     val species = PinSpeciesRules.speciesIn(shownPins)
                     if (species.isNotEmpty()) {
