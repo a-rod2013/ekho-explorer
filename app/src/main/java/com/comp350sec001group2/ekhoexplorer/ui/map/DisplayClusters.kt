@@ -110,7 +110,8 @@ fun displayClusters(
                 alpha = PinFade.bucket(
                     PinFade.alphaFor(observation.createdAtMillis, observation.expiresAtMillis, System.currentTimeMillis())
                 ),
-                isPrivate = observation.isPrivate
+                isPrivate = observation.isPrivate,
+                isOwn = observation.isOwn
             )
 
             val marker = map.addMarker(
