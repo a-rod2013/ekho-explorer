@@ -1,7 +1,9 @@
-
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels
 
-
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,22 +16,18 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.comp350sec001group2.ekhoexplorer.Business.AppContainer
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
-import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfile
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoLoader
+import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.coroutines.cancellation.CancellationException
-import java.util.Locale
-import java.text.SimpleDateFormat
-import java.util.Date
-import android.content.ContentResolver
-import android.net.Uri
-import java.io.IOException
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 
 data class ProfileUiState(
     val displayName: String = "",
@@ -53,11 +51,19 @@ data class ProfileUiState(
     val avatarErrorMessage: String? = null,
     val avatarUploadMessage: String? = null,
     val avatarBitmap: Bitmap? = null,
+    val isFollowing: Boolean = false,
+    val friends: List<UserProfile> = emptyList(),
+    val followingCount: Int = 0,
+    val showFriendsDialog: Boolean = false,
+    val isLoadingFriends: Boolean = false,
+    val followersCount: Int = 0,
+    val followers: List<UserProfile> = emptyList(),
+    val showFollowersDialog: Boolean = false,
+    val isLoadingFollowers: Boolean = false,
 )
 
 class ProfileViewModel(
     private val container: AppContainer
-
 ) : ViewModel() {
 
     val photos: PhotoLoader = container.photoRepository
@@ -87,7 +93,6 @@ class ProfileViewModel(
 
         viewModelScope.launch {
             try {
-                // Read and compress the image
                 val photos = container.photoPreparer.prepare(
                     listOf {
                         contentResolver.openInputStream(uri)
@@ -135,14 +140,13 @@ class ProfileViewModel(
                 }
             }
         }
-
     }
 
     private suspend fun loadAvatar(userId: String) {
         try {
             val avatar = container.getUserAvatar(userId)
 
-            val bitmap = avatar?. let {
+            val bitmap = avatar?.let {
                 withContext(Dispatchers.Default) {
                     BitmapFactory.decodeByteArray(
                         it.bytes,
@@ -223,6 +227,15 @@ class ProfileViewModel(
         viewModelScope.launch {
             EhkoCache.activeUserFlow.collectLatest { activeUser ->
                 if (activeUser.isSignedIn) {
+                    uiState = uiState.copy(followingCount = activeUser.following.size)
+                    loadFollowersCount(activeUser.userId)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            EhkoCache.activeUserFlow.collectLatest { activeUser ->
+                if (activeUser.isSignedIn) {
                     container.journalCardRepository.observeCards().collect { update ->
                         uiState = uiState.copy(
                             observations = update.value.sumOf { it.observationCount },
@@ -244,25 +257,21 @@ class ProfileViewModel(
                     return@collectLatest
                 }
 
-                // Show the signed-in user's cached information immediately.
                 uiState = ProfileUiState(
                     displayName = activeUser.userName,
                     username = activeUser.userName,
                     avatarUrl = activeUser.avatarUrl,
+                    followingCount = activeUser.following.size,
                     isLoading = true
                 )
+
+                loadedUserId = activeUser.userId
+                loadFollowersCount(activeUser.userId)
 
                 try {
                     val profile = container.getUserProfile(activeUser.userId)
 
-                    if (profile == null) {
-                        uiState = uiState.copy(
-                            isLoading = false,
-                            errorMessage = "User profile not found."
-                        )
-                    } else {
-                        loadedUserId = activeUser.userId
-
+                    if (profile != null) {
                         uiState = uiState.copy(
                             displayName = profile.username,
                             username = profile.username,
@@ -273,11 +282,16 @@ class ProfileViewModel(
                             } ?: "",
                             isLoading = false,
                             errorMessage = null
-
                         )
-                        loadAvatar(activeUser.userId)
-                        loadUserPosts(activeUser.userId)
+                    } else {
+                        uiState = uiState.copy(
+                            isLoading = false
+                        )
                     }
+
+                    loadAvatar(activeUser.userId)
+                    loadUserPosts(activeUser.userId)
+
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -287,6 +301,69 @@ class ProfileViewModel(
                         errorMessage = "Could not load profile."
                     )
                 }
+            }
+        }
+    }
+
+    private suspend fun loadFollowersCount(userId: String) {
+        try {
+            val count = container.userRelationsRepository.getFollowersCount(userId)
+            uiState = uiState.copy(followersCount = count)
+        } catch (e: Exception) {
+            Log.w("ProfileViewModel", "Could not load followers count", e)
+        }
+    }
+
+    fun openFriendsDialog() {
+        uiState = uiState.copy(showFriendsDialog = true, isLoadingFriends = true)
+        viewModelScope.launch {
+            try {
+                val profiles = container.userRelationsRepository.getFollowingProfiles()
+                uiState = uiState.copy(friends = profiles, isLoadingFriends = false)
+            } catch (e: Exception) {
+                Log.w("ProfileViewModel", "Could not load friends list", e)
+                uiState = uiState.copy(isLoadingFriends = false)
+            }
+        }
+    }
+
+    fun dismissFriendsDialog() {
+        uiState = uiState.copy(showFriendsDialog = false)
+    }
+
+    fun openFollowersDialog() {
+        val userId = loadedUserId ?: return
+        uiState = uiState.copy(showFollowersDialog = true, isLoadingFollowers = true)
+        viewModelScope.launch {
+            try {
+                val profiles = container.userRelationsRepository.getFollowerProfiles(userId)
+                uiState = uiState.copy(
+                    followers = profiles,
+                    followersCount = profiles.size,
+                    isLoadingFollowers = false
+                )
+            } catch (e: Exception) {
+                Log.w("ProfileViewModel", "Could not load followers list", e)
+                uiState = uiState.copy(isLoadingFollowers = false)
+            }
+        }
+    }
+
+    fun dismissFollowersDialog() {
+        uiState = uiState.copy(showFollowersDialog = false)
+    }
+
+    fun unfollowFriend(targetUserId: String) {
+        viewModelScope.launch {
+            try {
+                container.userRelationsRepository.unfollow(targetUserId)
+                val updatedFriends = uiState.friends.filterNot { it.userId == targetUserId }
+                uiState = uiState.copy(
+                    friends = updatedFriends,
+                    followingCount = updatedFriends.size
+                )
+            } catch (e: Exception) {
+                Log.w("ProfileViewModel", "Could not unfollow friend", e)
             }
         }
     }
@@ -350,23 +427,12 @@ class ProfileViewModel(
     }
 
     fun startEditingBio() {
-
-        Log.d(
-            "ProfileViewModel",
-            "Edit clicker: isLoading =${uiState.isLoading}, loadedUserId=${loadedUserId != null}"
-        )
-
         if (uiState.isLoading || loadedUserId == null) return
 
         uiState = uiState.copy(
             isEditingBio = true,
             bioDraft = uiState.bio,
             errorMessage = null
-        )
-
-        Log.d(
-            "ProfileViewModel",
-            "Editing started: ${uiState.isEditingBio}"
         )
     }
 
@@ -410,11 +476,7 @@ class ProfileViewModel(
         viewModelScope.launch {
             try {
                 container.voteOnProfilePost(postId, userId, tapped)
-
-                // Reload authoritative counts and current vote
-                // after the Firestore transaction succeeds.
                 loadUserPosts(userId)
-
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -434,7 +496,6 @@ class ProfileViewModel(
             loadUserPosts(userId)
         }
     }
-
 
     fun onDeletePost(postId: String, onDeleted: () -> Unit) {
         val userId = loadedUserId ?: return
@@ -473,8 +534,6 @@ class ProfileViewModel(
             }
         }
     }
-
-
 }
 
 val profileViewModelFactory = viewModelFactory {

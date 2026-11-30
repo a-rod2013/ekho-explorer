@@ -9,6 +9,9 @@ enum class RelationType {
 
     /** Hide the user's posts only. */
     HIDDEN,
+
+    /** Follow user as a friend. */
+    FOLLOWING,
 }
 
 data class UserRelation(val ownerId: String, val targetUserId: String, val type: RelationType)
@@ -25,8 +28,8 @@ object UserRelationFields {
 
 object UserRelationMapper : DocumentReader<UserRelation> {
     override fun read(doc: DocumentData) = UserRelation(
-        ownerId = doc.string(UserRelationFields.OWNER_ID),
-        targetUserId = doc.string(UserRelationFields.TARGET_ID),
-        type = doc.enum<RelationType>(UserRelationFields.TYPE),
+        ownerId = doc.stringOrNull(UserRelationFields.OWNER_ID) ?: "",
+        targetUserId = doc.stringOrNull(UserRelationFields.TARGET_ID) ?: "",
+        type = doc.enumOr(UserRelationFields.TYPE, RelationType.FOLLOWING),
     )
 }

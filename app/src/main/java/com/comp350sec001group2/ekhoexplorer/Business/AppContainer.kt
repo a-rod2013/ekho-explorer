@@ -197,7 +197,7 @@ class AppContainer(
                 appScope.launch {
                     try {
                         val access = service.execute(GetTrailAccessQuery(user.userId))
-                        EhkoCache.updateActiveUser { it.copy(isAdmin = access.isAdmin, following = access.following) }
+                        EhkoCache.updateActiveUser { it.copy(isAdmin = access.isAdmin) }
                     } catch (e: FirestoreException) {
                         Log.w("AppContainer", "Could not load trail access: ${e.kind}", e)
                     }

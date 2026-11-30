@@ -334,8 +334,7 @@ service cloud.firestore {
     // Blocked/hidden accounts
 
     match /userRelations/{relationId} {
-      allow read: if signedIn()
-        && resource.data.ownerId == request.auth.uid;
+      allow read: if signedIn();
 
       allow create, update: if signedIn()
         && request.resource.data.ownerId == request.auth.uid;

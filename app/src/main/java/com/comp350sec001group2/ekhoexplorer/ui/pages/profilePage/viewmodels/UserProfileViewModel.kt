@@ -12,6 +12,8 @@ import com.comp350sec001group2.ekhoexplorer.Business.AppContainer
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VisitorRules
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,6 +36,39 @@ class UserProfileViewModel(
 
     init {
         loadProfile()
+        observeFollowingState()
+    }
+
+    private fun observeFollowingState() {
+        viewModelScope.launch {
+            EhkoCache.activeUserFlow.collect { user ->
+                val following = user.following.contains(targetUserId)
+                uiState = uiState.copy(isFollowing = following)
+            }
+        }
+    }
+
+    fun toggleFollow() {
+        val activeUser = EhkoCache.activeUser
+        if (!activeUser.isSignedIn || targetUserId == activeUser.userId) return
+
+        viewModelScope.launch {
+            val currentlyFollowing = uiState.isFollowing
+            try {
+                uiState = uiState.copy(
+                    isFollowing = !currentlyFollowing,
+                    followersCount = if (currentlyFollowing) (uiState.followersCount - 1).coerceAtLeast(0) else uiState.followersCount + 1
+                )
+                if (currentlyFollowing) {
+                    container.userRelationsRepository.unfollow(targetUserId)
+                } else {
+                    container.userRelationsRepository.follow(targetUserId)
+                }
+            } catch (e: Exception) {
+                uiState = uiState.copy(isFollowing = currentlyFollowing)
+                Log.w("UserProfileViewModel", "Could not toggle follow state", e)
+            }
+        }
     }
 
     private fun loadProfile() {
@@ -58,24 +93,27 @@ class UserProfileViewModel(
                     username = profile.username,
                     bio = profile.bio,
                     joinDate = profile.createdAt?.let { joinDateFormatter.format(it) } ?: "",
+                    isFollowing = EhkoCache.activeUser.following.contains(targetUserId),
                     isLoading = false
                 )
 
                 loadAvatar()
                 loadUserPosts()
+                loadFollowersCount()
+
                 when (
-                    val result = com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VisitorRules.loadVerifiedCount(
+                    val result = VisitorRules.loadVerifiedCount(
                         container.journalCardRepository,
                         targetUserId
                     )
                 ) {
-                    is com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Count ->
+                    is VerifiedCount.Count ->
                         uiState = uiState.copy(verifiedSpecies = result.value)
 
-                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Private ->
+                    VerifiedCount.Private ->
                         uiState = uiState.copy(journalPrivate = true)
 
-                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Unavailable ->
+                    VerifiedCount.Unavailable ->
                         Unit
                 }
 
@@ -92,6 +130,15 @@ class UserProfileViewModel(
                     errorMessage = "Could not load profile."
                 )
             }
+        }
+    }
+
+    private suspend fun loadFollowersCount() {
+        try {
+            val count = container.userRelationsRepository.getFollowersCount(targetUserId)
+            uiState = uiState.copy(followersCount = count)
+        } catch (e: Exception) {
+            Log.w("UserProfileViewModel", "Could not load followers count for $targetUserId", e)
         }
     }
 
@@ -139,6 +186,7 @@ class UserProfileViewModel(
             }
         }
     }
+
     private suspend fun loadAvatar() {
         try {
             val avatar = container.getUserAvatar(targetUserId)

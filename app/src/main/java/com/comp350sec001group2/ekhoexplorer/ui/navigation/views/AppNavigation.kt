@@ -537,6 +537,9 @@ private fun AppNavHost(
                                 launchSingleTop = true
                             }
                         },
+                        onOpenUserProfile = { userId ->
+                            navController.navigate(Screen.UserProfile.route(userId))
+                        },
                     )
                 }
 

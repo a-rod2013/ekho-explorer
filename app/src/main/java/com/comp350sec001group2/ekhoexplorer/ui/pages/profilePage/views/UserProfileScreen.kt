@@ -1,6 +1,5 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
-import androidx.compose.ui.platform.testTag
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,12 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -88,6 +90,7 @@ fun UserProfileScreen(
             uiState = uiState,
             onBack = onBack,
             onPostClick = { post -> selectedPost = post },
+            onFollowToggle = viewModel::toggleFollow,
             onOpenSpeciesCards = onOpenSpeciesCards,
             modifier = modifier
         )
@@ -136,6 +139,7 @@ fun UserProfileScreenContent(
     uiState: ProfileUiState,
     onBack: () -> Unit,
     onPostClick: (Post) -> Unit,
+    onFollowToggle: () -> Unit = {},
     modifier: Modifier = Modifier,
     onOpenSpeciesCards: () -> Unit = {},
 ) {
@@ -173,7 +177,7 @@ fun UserProfileScreenContent(
                 .padding(innerPadding),
             contentPadding = PaddingValues(bottom = AppStyle.dimens.lg)
         ) {
-            // Profile header (Read-only, no editing or avatar picker)
+            // Profile header
             item(span = { GridItemSpan(3) }) {
                 Row(
                     modifier = Modifier
@@ -232,6 +236,22 @@ fun UserProfileScreenContent(
                             )
                         }
                     }
+
+                    if (uiState.isFollowing) {
+                        OutlinedButton(
+                            onClick = onFollowToggle,
+                            modifier = Modifier.padding(start = AppStyle.dimens.xs)
+                        ) {
+                            Text("Following")
+                        }
+                    } else {
+                        Button(
+                            onClick = onFollowToggle,
+                            modifier = Modifier.padding(start = AppStyle.dimens.xs)
+                        ) {
+                            Text("Follow")
+                        }
+                    }
                 }
             }
 
@@ -254,7 +274,7 @@ fun UserProfileScreenContent(
                         )
                         verified != null -> {
                             ProfileStat(count = verified, label = "Verified species", modifier = Modifier.testTag("profile-verified-species"))
-                            androidx.compose.material3.OutlinedButton(
+                            OutlinedButton(
                                 onClick = onOpenSpeciesCards,
                                 modifier = Modifier.testTag("species-cards-button")
                             ) { Text("Species cards") }
