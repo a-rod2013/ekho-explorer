@@ -14,6 +14,7 @@ object CommentMapper : DocumentReader<Comment> {
         upCount = doc.longOrNull(CommentFields.UP_COUNT)?.toInt() ?: 0,
         downCount = doc.longOrNull(CommentFields.DOWN_COUNT)?.toInt() ?: 0,
         myVote = Vote.NONE,        // filled in later, see GetCommentVotesQuery
+        parentCommentId = doc.stringOrNull(CommentFields.PARENT_COMMENT_ID),
     )
 }
 

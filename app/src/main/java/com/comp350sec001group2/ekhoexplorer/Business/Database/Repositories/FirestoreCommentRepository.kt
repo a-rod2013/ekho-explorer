@@ -1,12 +1,12 @@
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
+import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreErrorKind
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreException
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreService
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Comment
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.NotificationType
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
-import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreErrorKind
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetCommentVotesQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Streams.ObserveCommentsStream
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.AddCommentTransaction
@@ -40,11 +40,21 @@ class FirestoreCommentRepository(
     override suspend fun loadMore() = live.showMore()
 
     // Store the comment, then show it at the end of the list (newest is last).
-    override suspend fun add(text: String) {
+    override suspend fun add(text: String, parentCommentId: String?) {
         val user = EhkoCache.activeUser
-        val id = service.execute(AddCommentTransaction(postId, user.userId, user.userName, user.avatarUrl, text))
+        val result = service.execute(
+            AddCommentTransaction(
+                postId = postId,
+                userId = user.userId,
+                username = user.userName,
+                avatarUrl = user.avatarUrl,
+                text = text,
+                parentCommentId = parentCommentId,
+                ),
+        )
+
         val created = Comment(
-            id = id,
+            id = result.commentId,
             postId = postId,
             userId = user.userId,
             username = user.userName,
@@ -52,10 +62,29 @@ class FirestoreCommentRepository(
             text = text.trim(),
             upCount = 0,
             downCount = 0,
+            parentCommentId = parentCommentId,
         )
         live.addLocal(created)
         onCommentAdded()
-        notifications.send(NotificationType.POST_COMMENT, postId = postId, preview = created.text, commentId = id)
+
+        if (parentCommentId == null) {
+            notifications.send(
+                NotificationType.POST_COMMENT,
+                postId = postId,
+                preview = created.text,
+                commentId = created.id,
+            )
+        } else {
+            result.parentAuthorId?.let { authorId ->
+                notifications.send(
+                    NotificationType.COMMENT_REPLY,
+                    postId = postId,
+                    preview = created.text,
+                    commentId = created.id,
+                    recipientId = authorId,
+                )
+            }
+        }
     }
 
     // Up or down vote: update the screen immediately, then confirm with the database.
@@ -68,22 +97,38 @@ class FirestoreCommentRepository(
             live.cancelVote(commentId)
             throw e
         }
-        live.confirmVote(commentId, result)
+        live.confirmVote(commentId, result.vote)
 
-        if (result == Vote.UP) {
+        val previousType = when (result.previousVote) {
+            Vote.UP -> NotificationType.COMMENT_LIKE
+            Vote.DOWN -> NotificationType.COMMENT_DISLIKE
+            Vote.NONE -> null
+        }
+
+        if (previousType != null && result.previousVote != result.vote) {
+            notifications.retract(
+                type = previousType,
+                postId = postId,
+                commentId = commentId,
+                recipientId = original.userId,
+                eventId = result.previousEventId,
+            )
+        }
+
+        val nextType = when (result.vote) {
+            Vote.UP -> NotificationType.COMMENT_LIKE
+            Vote.DOWN -> NotificationType.COMMENT_DISLIKE
+            Vote.NONE -> null
+        }
+
+        if (nextType != null) {
             notifications.send(
-                NotificationType.COMMENT_LIKE,
+                type = nextType,
                 postId = postId,
                 preview = original.text,
                 commentId = commentId,
                 recipientId = original.userId,
-            )
-        } else if (original.myVote == Vote.UP) {
-            notifications.retract(
-                NotificationType.COMMENT_LIKE,
-                postId = postId,
-                commentId = commentId,
-                recipientId = original.userId,
+                eventId = result.eventId,
             )
         }
     }
