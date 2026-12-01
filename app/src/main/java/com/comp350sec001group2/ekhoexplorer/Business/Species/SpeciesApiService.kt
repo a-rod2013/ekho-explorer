@@ -2,6 +2,7 @@ package com.comp350sec001group2.ekhoexplorer.Business.Species
 
 import android.os.SystemClock
 import android.text.Html
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.TtlTextCache
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -30,7 +31,7 @@ data class SpeciesPlace(
     val longitude: Double? = null
 )
 
-class SpeciesApiService {
+class SpeciesApiService(private val diskCache: TtlTextCache? = null) {
     private val taxaUrl = "https://api.inaturalist.org/v1/taxa"
     private val browseUrl = "https://api.inaturalist.org/v1/observations/species_counts"
 
@@ -102,7 +103,6 @@ class SpeciesApiService {
     }
 
     // All filtering is applied to observations on the server, before the top 50 species are selected.
-    // All filtering is applied to observations on the server, before the top 50 species are selected.
     suspend fun browseSpecies(
         category: String,
         placeId: Int? = null,
@@ -160,32 +160,95 @@ class SpeciesApiService {
         speciesList
     }
 
-    suspend fun getSpeciesDetails(id: Int): SpeciesApiResult? = withContext(Dispatchers.IO) {
-        val results = JSONObject(getResponse(URL("$taxaUrl/$id"))).getJSONArray("results")
-        if (results.length() == 0) null else parseSpecies(results.getJSONObject(0))
+    suspend fun getSpeciesDetails(id: Int): SpeciesApiResult? =
+        withContext(Dispatchers.IO) {
+            val results = JSONObject(
+                getResponse(URL("$taxaUrl/$id"))
+            ).getJSONArray("results")
+
+            if (results.length() == 0) {
+                null
+            } else {
+                parseSpecies(results.getJSONObject(0))
+            }
+        }
+
+    private suspend fun getResponse(url: URL): String {
+        val key = sha1(url.toString())
+
+        val ttl = if (url.path.matches(Regex(".*/taxa/[0-9]+$"))) {
+            THIRTY_DAYS_MS
+        } else {
+            ONE_DAY_MS
+        }
+
+        diskCache?.let { cache ->
+            val cached = withContext(Dispatchers.IO) {
+                cache.get(ttl, "species", key)
+            }
+
+            if (cached != null) return cached
+        }
+
+        val body = fetch(url)
+
+        diskCache?.let { cache ->
+            withContext(Dispatchers.IO) {
+                cache.put(body, "species", key)
+            }
+        }
+
+        return body
     }
 
-    private suspend fun getResponse(url: URL): String = requestMutex.withLock {
-        val elapsed = SystemClock.elapsedRealtime() - lastRequestTime
-        val waitTime = requestInterval - elapsed
-        if (lastRequestTime != 0L && waitTime > 0) delay(waitTime)
-        lastRequestTime = SystemClock.elapsedRealtime()
-        val connection = url.openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
-            when (connection.responseCode) {
-                HttpURLConnection.HTTP_OK -> Unit
-                429 -> throw Exception("Too many requests. Please wait a moment and try again.")
-                in 500..599 -> throw Exception("iNaturalist is temporarily unavailable. Please try again later.")
-                else -> throw Exception("Unable to load species. Please try again.")
+    private fun sha1(text: String): String =
+        java.security.MessageDigest.getInstance("SHA-1")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private suspend fun fetch(url: URL): String =
+        withContext(Dispatchers.IO) {
+            requestMutex.withLock {
+                val elapsed = SystemClock.elapsedRealtime() - lastRequestTime
+                val waitTime = requestInterval - elapsed
+
+                if (lastRequestTime != 0L && waitTime > 0) {
+                    delay(waitTime)
+                }
+
+                lastRequestTime = SystemClock.elapsedRealtime()
+
+                val connection = url.openConnection() as HttpURLConnection
+
+                try {
+                    connection.requestMethod = "GET"
+                    connection.connectTimeout = 10000
+                    connection.readTimeout = 10000
+
+                    when (connection.responseCode) {
+                        HttpURLConnection.HTTP_OK -> Unit
+
+                        429 -> throw Exception(
+                            "Too many requests. Please wait a moment and try again."
+                        )
+
+                        in 500..599 -> throw Exception(
+                            "iNaturalist is temporarily unavailable. Please try again later."
+                        )
+
+                        else -> throw Exception(
+                            "Unable to load species. Please try again."
+                        )
+                    }
+
+                    connection.inputStream
+                        .bufferedReader(Charsets.UTF_8)
+                        .use { it.readText() }
+                } finally {
+                    connection.disconnect()
+                }
             }
-            connection.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            connection.disconnect()
         }
-    }
 
     private fun parseSpecies(species: JSONObject): SpeciesApiResult? {
         val id = species.optInt("id", 0)
@@ -205,3 +268,6 @@ class SpeciesApiService {
         )
     }
 }
+
+private const val ONE_DAY_MS = 24L * 60 * 60 * 1000
+private const val THIRTY_DAYS_MS = 30L * ONE_DAY_MS

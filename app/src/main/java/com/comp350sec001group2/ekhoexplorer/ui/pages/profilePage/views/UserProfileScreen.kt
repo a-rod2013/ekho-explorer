@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import androidx.compose.ui.platform.testTag
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -63,12 +64,15 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.User
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import java.nio.ByteBuffer
 import kotlin.coroutines.cancellation.CancellationException
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 
 @Composable
 fun UserProfileScreen(
     userId: String,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSpeciesCards: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
@@ -86,7 +90,10 @@ fun UserProfileScreen(
             uiState = uiState,
             onBack = onBack,
             onPostClick = { post -> selectedPost = post },
-            modifier = modifier
+            onOpenSpeciesCards = onOpenSpeciesCards,
+            modifier = modifier,
+            canFollow = viewModel.canFollow,
+            onToggleFollow = viewModel::toggleFollow
         )
 
         selectedPost?.let { selected ->
@@ -133,7 +140,10 @@ fun UserProfileScreenContent(
     uiState: ProfileUiState,
     onBack: () -> Unit,
     onPostClick: (Post) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSpeciesCards: () -> Unit = {},
+    canFollow: Boolean = false,
+    onToggleFollow: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -231,7 +241,7 @@ fun UserProfileScreenContent(
                 }
             }
 
-            // Observations count statistic
+            // Profile statistics
             item(span = { GridItemSpan(3) }) {
                 Row(
                     modifier = Modifier
@@ -241,9 +251,88 @@ fun UserProfileScreenContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ProfileStat(
-                        count = uiState.observations,
-                        label = "Observations"
+                        count = uiState.followerCount,
+                        label = "Followers"
                     )
+
+                    ProfileStat(
+                        count = uiState.followingCount,
+                        label = "Following"
+                    )
+
+                    if (!uiState.journalPrivate) {
+                        uiState.verifiedSpecies?.let { verified ->
+                            ProfileStat(
+                                count = verified,
+                                label = "Verified species",
+                                modifier = Modifier.testTag("profile-verified-species")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Species cards access
+            item(span = { GridItemSpan(3) }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = AppStyle.dimens.sm),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    when {
+                        uiState.journalPrivate -> Text(
+                            text = "This journal is private",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppStyle.colors.textSecondary,
+                            modifier = Modifier.testTag("profile-journal-private")
+                        )
+
+                        uiState.verifiedSpecies != null -> OutlinedButton(
+                            onClick = onOpenSpeciesCards,
+                            modifier = Modifier.testTag("species-cards-button")
+                        ) {
+                            Text("Species cards")
+                        }
+                    }
+                }
+            }
+
+            if (canFollow && !uiState.isLoading && uiState.errorMessage == null) {
+                item(span = { GridItemSpan(3) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppStyle.dimens.lg)
+                            .padding(top = AppStyle.dimens.md)
+                    ) {
+                        if (uiState.isFollowing == true) {
+                            OutlinedButton(
+                                onClick = onToggleFollow,
+                                enabled = !uiState.isUpdatingFollow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Following")
+                            }
+                        } else {
+                            Button(
+                                onClick = onToggleFollow,
+                                enabled = uiState.isFollowing != null &&
+                                    !uiState.isUpdatingFollow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Follow")
+                            }
+                        }
+
+                        uiState.followErrorMessage?.let { message ->
+                            Text(
+                                text = message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 }
             }
 

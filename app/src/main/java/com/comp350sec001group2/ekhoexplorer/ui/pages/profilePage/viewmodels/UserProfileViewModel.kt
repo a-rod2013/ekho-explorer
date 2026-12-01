@@ -32,6 +32,10 @@ class UserProfileViewModel(
     var uiState by mutableStateOf(ProfileUiState())
         private set
 
+    val canFollow: Boolean
+        get() = EhkoCache.activeUser.isSignedIn &&
+            EhkoCache.activeUser.userId != targetUserId
+
     init {
         loadProfile()
     }
@@ -61,18 +65,106 @@ class UserProfileViewModel(
                     isLoading = false
                 )
 
+                loadFollowInfo()
                 loadAvatar()
                 loadUserPosts()
+                when (
+                    val result = com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VisitorRules.loadVerifiedCount(
+                        container.journalCardRepository,
+                        targetUserId
+                    )
+                ) {
+                    is com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Count ->
+                        uiState = uiState.copy(verifiedSpecies = result.value)
+
+                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Private ->
+                        uiState = uiState.copy(journalPrivate = true)
+
+                    com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.VerifiedCount.Unavailable ->
+                        Unit
+                }
 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("UserProfileViewModel", "Could not load profile for $targetUserId", e)
-                uiState = ProfileUiState(isLoading = false, errorMessage = "Could not load profile.")
+                Log.w(
+                    "UserProfileViewModel",
+                    "Could not load profile for $targetUserId",
+                    e
+                )
+                uiState = ProfileUiState(
+                    isLoading = false,
+                    errorMessage = "Could not load profile."
+                )
             }
         }
     }
+    private suspend fun loadFollowInfo() {
+        try {
+            val following = if (canFollow) {
+                container.followRepository.isFollowing(targetUserId)
+            } else {
+                null
+            }
 
+            uiState = uiState.copy(isFollowing = following)
+
+            val stats = container.followRepository.getStats(targetUserId)
+
+            uiState = uiState.copy(
+                followerCount = stats.followers,
+                followingCount = stats.following,
+                followErrorMessage = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("UserProfileViewModel", "Could not load follow information", e)
+
+            uiState = uiState.copy(
+                followErrorMessage = "Could not load follow information."
+            )
+        }
+    }
+
+    fun toggleFollow() {
+        if (!canFollow || uiState.isUpdatingFollow || uiState.isLoading) return
+
+        val currentlyFollowing = uiState.isFollowing ?: return
+        val newFollowing = !currentlyFollowing
+
+        uiState = uiState.copy(
+            isUpdatingFollow = true,
+            followErrorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                container.followRepository.setFollowing(
+                    targetUserId,
+                    newFollowing
+                )
+
+                uiState = uiState.copy(
+                    isFollowing = newFollowing,
+                    followerCount = null
+                )
+
+                loadFollowInfo()
+
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("UserProfileViewModel", "Could not update follow", e)
+
+                uiState = uiState.copy(
+                    followErrorMessage = "Could not update follow. Please try again."
+                )
+            } finally {
+                uiState = uiState.copy(isUpdatingFollow = false)
+            }
+        }
+    }
     fun onPostVote(postId: String, vote: Vote) {
         val currentPosts = uiState.posts
         val targetPost = currentPosts.firstOrNull { it.id == postId } ?: return
@@ -96,7 +188,9 @@ class UserProfileViewModel(
                     upCount = (post.upCount + upDelta).coerceAtLeast(0),
                     downCount = (post.downCount + downDelta).coerceAtLeast(0)
                 )
-            } else post
+            } else {
+                post
+            }
         }
 
         uiState = uiState.copy(posts = updatedPosts)
@@ -104,12 +198,17 @@ class UserProfileViewModel(
         viewModelScope.launch {
             try {
                 container.feedRepository.vote(postId, vote)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w("UserProfileViewModel", "Could not vote on post $postId", e)
+                Log.w(
+                    "UserProfileViewModel",
+                    "Could not vote on post $postId",
+                    e
+                )
             }
         }
     }
-
     private suspend fun loadAvatar() {
         try {
             val avatar = container.getUserAvatar(targetUserId)

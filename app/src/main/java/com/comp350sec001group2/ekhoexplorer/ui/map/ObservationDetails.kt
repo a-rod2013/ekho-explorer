@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Pins.PinFade
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,7 +20,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoRepository
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +28,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ObservationDetails(
     observation: ObservationMarker,
-    photoRepository: PhotoRepository,
+    loadPhoto: suspend (ObservationMarker) -> ByteArray?,
+    onOpenCard: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -58,7 +59,7 @@ fun ObservationDetails(
 
             // If there is no local photo, load it from Firestore
             localPhoto ?: try {
-                photoRepository.load(observation.id, 0)?.let { bytes ->
+                loadPhoto(observation)?.let { bytes ->
                     BitmapFactory.decodeByteArray(
                         bytes,
                         0,
@@ -94,30 +95,38 @@ fun ObservationDetails(
                     )
                 }
 
-                // Category
+                val now = System.currentTimeMillis()
                 Text("Category: ${observation.category.name}")
 
-                // Scientific name
-                if (observation.scientificName.isNotBlank()) {
-                    Text("Scientific name: ${observation.scientificName}")
-                }
+                val age = PinFade.ageText(observation.createdAtMillis, now)
+                if (age.isNotBlank()) Text(age)
+                val fades = PinFade.expiresText(observation.expiresAtMillis, now)
+                if (fades.isNotBlank()) Text(fades)
 
-                // Description
-                if (observation.description.isNotBlank()) {
-                    Text("Description: ${observation.description}")
+                if (observation.isOwn) {
+                    if (observation.isPrivate) {
+                        Text("Private pin: only you can see it")
+                    }
+                    if (observation.scientificName.isNotBlank()) {
+                        Text("Scientific name: ${observation.scientificName}")
+                    }
+                    if (observation.description.isNotBlank()) {
+                        Text("Description: ${observation.description}")
+                    }
+                    Text(
+                        "Location: ${observation.location.latitude}, " +
+                            "${observation.location.longitude}"
+                    )
                 }
-
-                // GPS coordinates
-                Text(
-                    "Location: ${observation.location.latitude}, " +
-                        "${observation.location.longitude}"
-                )
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close")
             }
-        }
+        },
+        dismissButton = if (observation.isOwn && observation.cardId.isNotBlank()) {
+            { TextButton(onClick = { onOpenCard(observation.cardId) }) { Text("Open card") } }
+        } else null
     )
 }

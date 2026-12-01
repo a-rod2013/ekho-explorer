@@ -11,13 +11,38 @@ sealed class Screen(
         title = "Journal"
     )
 
-    data object ObservationDetails : Screen(
-        destination = "journal/observation/{entryId}",
-        title = "Observation Details"
+    data object JournalCard : Screen(
+        destination = "journal/card/{cardId}",
+        title = "Species Card"
     ) {
-        fun createRoute(entryId: String): String =
-            "journal/observation/${android.net.Uri.encode(entryId)}"
+        fun route(cardId: String): String = "journal/card/${android.net.Uri.encode(cardId)}"
     }
+
+    data object JournalNew : Screen(
+        destination = "journal/new",
+        title = "New Observation"
+    )
+
+    data object VisitorJournal : Screen(
+        destination = "journal/user/{userId}",
+        title = "Species Cards"
+    ) {
+        fun route(userId: String): String = "journal/user/${android.net.Uri.encode(userId)}"
+    }
+
+    data object VisitorCard : Screen(
+        destination = "journal/user/{userId}/card/{cardId}",
+        title = "Species Card"
+    ) {
+        fun route(userId: String, cardId: String): String =
+            "journal/user/${android.net.Uri.encode(userId)}/card/${android.net.Uri.encode(cardId)}"
+    }
+
+    data object Games : Screen (
+        destination = "games",
+        title = "Games"
+    )
+
     data object Map : Screen(
         destination = "map",
         title = "Map"
@@ -82,9 +107,12 @@ sealed class Screen(
 
     // Feed post creation
     data object NewPost : Screen(
-        destination = "newPost",
+        destination = "newPost?caption={caption}",
         title = "New post"
-    )
+    ) {
+        fun route(caption: String = ""): String =
+            if (caption.isEmpty()) "newPost" else "newPost?caption=${android.net.Uri.encode(caption)}"
+    }
 
     // Trails
     data object AllTrails : Screen(

@@ -40,7 +40,14 @@ data class ProfileUiState(
     val bioDraft: String = bio,
     val joinDate: String = "",
     val observations: Int = 0,
+    val followerCount: Int? = null,
+    val followingCount: Int? = null,
+    val isFollowing: Boolean? = null,
+    val isUpdatingFollow: Boolean = false,
+    val followErrorMessage: String? = null,
     val species: Int = 0,
+    val verifiedSpecies: Int? = null,
+    val journalPrivate: Boolean = false,
     val posts: List<Post> = emptyList(),
     val isLoading: Boolean = true,
     val isSavingBio: Boolean = false,
@@ -64,8 +71,36 @@ class ProfileViewModel(
         SimpleDateFormat("MMMM yyyy", Locale.getDefault())
 
     var uiState by mutableStateOf(ProfileUiState())
-        private var loadedUserId: String? = null
+    private var loadedUserId: String? = null
         private set
+
+    private suspend fun loadFollowStats(userId: String) {
+        try {
+            val stats = container.followRepository.getStats(userId)
+
+            if (loadedUserId == userId &&
+                EhkoCache.activeUser.userId == userId
+            ) {
+                uiState = uiState.copy(
+                    followerCount = stats.followers,
+                    followingCount = stats.following,
+                    followErrorMessage = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("ProfileViewModel", "Could not load follow counts", e)
+
+            if (loadedUserId == userId &&
+                EhkoCache.activeUser.userId == userId
+            ) {
+                uiState = uiState.copy(
+                    followErrorMessage = "Could not load follow counts."
+                )
+            }
+        }
+    }
 
     fun uploadAvatar(uri: Uri, contentResolver: ContentResolver) {
         if (uiState.isUploadingAvatar || uiState.isLoading) return
@@ -221,8 +256,11 @@ class ProfileViewModel(
         viewModelScope.launch {
             EhkoCache.activeUserFlow.collectLatest { activeUser ->
                 if (activeUser.isSignedIn) {
-                    container.journalRepository.observeDrafts(activeUser.userId).collect { drafts ->
-                        uiState = uiState.copy(observations = drafts.size)
+                    container.journalCardRepository.observeCards().collect { update ->
+                        uiState = uiState.copy(
+                            observations = update.value.sumOf { it.observationCount },
+                            verifiedSpecies = update.value.count { it.verified },
+                        )
                     }
                 } else {
                     uiState = uiState.copy(observations = 0)
@@ -270,6 +308,7 @@ class ProfileViewModel(
                             errorMessage = null
 
                         )
+                        loadFollowStats(activeUser.userId)
                         loadAvatar(activeUser.userId)
                         loadUserPosts(activeUser.userId)
                     }

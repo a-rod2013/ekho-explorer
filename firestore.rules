@@ -406,6 +406,45 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Following relationships
+
+    match /follows/{followId} {
+
+      function validFollow() {
+        let data = request.resource.data;
+
+        return signedIn()
+          && data.keys().hasAll([
+            'followerId',
+            'followingId',
+            'createdAt'
+          ])
+          && data.keys().hasOnly([
+            'followerId',
+            'followingId',
+            'createdAt'
+          ])
+          && data.followerId == request.auth.uid
+          && data.followingId is string
+          && data.followingId != request.auth.uid
+          && followId == data.followerId + '_' + data.followingId
+          && data.createdAt == request.time
+          && exists(
+            /databases/$(database)/documents/users/$(data.followingId)
+          );
+      }
+
+      allow read: if signedIn();
+
+      allow create: if validFollow();
+
+      allow update: if validFollow()
+        && resource.data.followerId == request.auth.uid
+        && resource.data.followingId == request.resource.data.followingId;
+
+      allow delete: if isUser(resource.data.followerId);
+    }
+
     // Anything not listed above is closed.
 
     match /{document=**} {
