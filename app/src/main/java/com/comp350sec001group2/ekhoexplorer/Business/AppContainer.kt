@@ -64,6 +64,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfile
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.UpdateUserBioCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
 import com.comp350sec001group2.ekhoexplorer.Business.Gamification.GamificationRepository
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FollowRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.Firebase
 import com.google.firebase.firestore.firestore
@@ -152,6 +153,8 @@ class AppContainer(
     val pinRepository: PinRepository = FirestorePinRepository(service)
 
     val userRelationsRepository: UserRelationsRepository = FirestoreUserRelationsRepository(service)
+
+    val followRepository = FollowRepository(service)
 
     val trailRepository: TrailRepository = FirestoreTrailRepository(service, byteCache)
 
