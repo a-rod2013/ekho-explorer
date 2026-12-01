@@ -12,6 +12,8 @@ import com.comp350sec001group2.ekhoexplorer.ui.navigation.views.AppNavigation
 import com.comp350sec001group2.ekhoexplorer.ui.theme.EkhoExplorerTheme
 import com.comp350sec001group2.ekhoexplorer.ui.theme.ThemeMode
 import com.comp350sec001group2.ekhoexplorer.ui.theme.isDark
+import androidx.compose.runtime.remember
+import com.comp350sec001group2.ekhoexplorer.Business.Settings.ThemePreferenceStore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,11 +21,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            var isDarkTheme by rememberSaveable() { mutableStateOf(ThemeMode.SYSTEM) }
+            // Gets the persistent theme
+            val themePreferenceStore = remember {
+                ThemePreferenceStore(applicationContext)
+            }
 
-            EkhoExplorerTheme(darkTheme = isDarkTheme.isDark()) {
+            // Initializes the saved theme
+            var themeMode by rememberSaveable {
+                mutableStateOf(themePreferenceStore.getThemeMode())
+            }
+
+            // Applies the theme everywhere
+            EkhoExplorerTheme(
+                darkTheme = themeMode.isDark()
+            ) {
                 AppNavigation()
             }
+
         }
     }
 }
