@@ -78,6 +78,12 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.Polyline
+import com.comp350sec001group2.ekhoexplorer.Business.Trails.Trail
+import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailGeo
+import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailRules
+import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailVisibility
+import com.comp350sec001group2.ekhoexplorer.Business.Trails.toViewer
+import org.maplibre.android.annotations.PolylineOptions
 
 
 
@@ -90,13 +96,31 @@ fun MapScreen(
     onNewObservation: () -> Unit = {},
     speciesFilterCardId: String? = null,
     onOpenCard: (String) -> Unit = {},
+    onOpenTrail: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
     val pinRepository = app.container.pinRepository
     val journalPhotos = app.container.journalCardRepository
+    val trailRepository = app.container.trailRepository
 
     val activeUser by EhkoCache.activeUserFlow.collectAsState()
+    // Stores trails loaded from the database
+    val savedTrails by trailRepository.trails.collectAsState()
+
+    // Only display trails the current user is allowed to view.
+    val visibleTrails = savedTrails.filter { trail ->
+        TrailRules.canView(trail, activeUser.toViewer())
+    }
+
+    // Load saved trails when the map opens
+    LaunchedEffect(trailRepository, activeUser.userId) {
+        try {
+            trailRepository.refresh()
+        } catch (e: Exception) {
+            Log.e("EkhoMap", "Failed to load trails", e)
+        }
+    }
 
     var mapStyleReady by remember {
         mutableStateOf(false)
@@ -150,6 +174,10 @@ fun MapScreen(
     var showOtherUsersPins by remember {
         mutableStateOf(true)
     }
+    // Controls whether saved trails appear on the map
+    var showTrails by remember {
+        mutableStateOf(true)
+    }
 
 // Observations that match the current search and filters
     val filteredObservations = observations.filter { observation ->
@@ -188,6 +216,69 @@ fun MapScreen(
     // Stores lines connecting shifted markers to their GPS locations
     val connectorLines = remember {
         mutableStateListOf<Polyline>()
+    }
+
+    // Stores trail paths displayed on the map
+    val trailLines = remember {
+        mutableStateListOf<Polyline>()
+    }
+
+    // Connects each displayed trail line to its saved trail
+    val trailPolylineTrails = remember {
+        mutableMapOf<Long, Trail>()
+    }
+
+    // Draws saved trail GPS paths on the map
+    fun displayTrails(
+        currentMap: MapLibreMap,
+        trails: List<Trail>,
+    ) {
+        // Remove previously displayed trail paths
+        trailLines.forEach { line ->
+            currentMap.removePolyline(line)
+        }
+        trailLines.clear()
+        trailPolylineTrails.clear()
+
+        // Draw each visible trail
+        trails.forEach { trail ->
+            try {
+                val points = TrailGeo.decode(trail.pathEncoded)
+
+                // A trail needs at least two points to form a line
+                if (points.size >= 2) {
+                    // Private trails are grey; shared trails are green.
+                    val trailColor = if (trail.visibility == TrailVisibility.PRIVATE) {
+                        Color.rgb(139, 144, 153)
+                    } else {
+                        Color.rgb(46, 158, 79)
+                    }
+
+                    val polyline = currentMap.addPolyline(
+                        PolylineOptions()
+                            .addAll(points.map { point ->
+                                LatLng(point.lat, point.lng)
+                            })
+                            .color(trailColor)
+                            .width(5f)
+                    )
+                    trailLines.add(polyline)
+                    trailPolylineTrails[polyline.id] = trail
+                }
+            } catch (e: Exception) {
+                Log.e("EkhoMap", "Could not draw trail: ${trail.id}", e)
+            }
+        }
+    }
+    LaunchedEffect(map, mapStyleReady, visibleTrails, showTrails) {
+        val currentMap = map
+
+        if (currentMap != null && mapStyleReady) {
+            displayTrails(
+                currentMap = currentMap,
+                trails = if (showTrails) visibleTrails else emptyList()
+            )
+        }
     }
 
     // Tracks the expanded cluster
@@ -333,6 +424,19 @@ fun MapScreen(
                         // Open details for an individual observation
                         selectedObservation = markerObservations[marker.id]
                         selectedObservation != null
+                    }
+                }
+
+                // Handle clicks on saved trail paths
+                loadedMap.setOnPolylineClickListener { polyline ->
+                    val trail = trailPolylineTrails[polyline.id]
+
+                    if (trail != null) {
+                        // Open the selected trail's details
+                        onOpenTrail(trail.id)
+                        true
+                    } else {
+                        false
                     }
                 }
 
@@ -540,6 +644,12 @@ fun MapScreen(
         mapView.onResume()
 
         onDispose {
+            // Remove trail paths before destroying the map
+            trailLines.forEach { line ->
+                map?.removePolyline(line)
+            }
+            trailLines.clear()
+
             mapView.onPause()
             mapView.onStop()
             mapView.onDestroy()
@@ -608,7 +718,20 @@ fun MapScreen(
                             )
                         }
                     }
+                    Text(
+                        "Filter by trails",
+                        modifier = Modifier.padding(top = AppStyle.dimens.md)
+                    )
 
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = showTrails,
+                            onCheckedChange = { showTrails = it }
+                        )
+                        Text("Show trails")
+                    }
 
                     Text(
                         "Filter by user",
