@@ -7,6 +7,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PostFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PostMapper
 import com.comp350sec001group2.ekhoexplorer.Business.Database.PageCursor
+import com.google.firebase.firestore.FieldPath
 
 
 
@@ -22,4 +23,5 @@ class GetFeedPageQuery(
     override fun baseQuery(db: FirestoreContext): Query =
         db.collection(PostFields.COLLECTION)
             .orderBy(PostFields.CREATED_AT, Query.Direction.DESCENDING)
+            .orderBy(FieldPath.documentId())
 }

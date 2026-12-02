@@ -12,11 +12,21 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreService
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.NotificationType
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Poll
+import com.comp350sec001group2.ekhoexplorer.Business.Database.PageCursor
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Pager
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetActiveFeedPollsPageQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedPageQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedPostsByIdsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedVotesQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingFeedPageQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingIdsPageQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPostQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.VoteOnFeedPostTransaction
+import com.comp350sec001group2.ekhoexplorer.Business.Feed.FeedPostPage
+import com.comp350sec001group2.ekhoexplorer.Business.Feed.FeedRanking
+import com.comp350sec001group2.ekhoexplorer.Business.Feed.WeightedFeedPager
+import com.comp350sec001group2.ekhoexplorer.Business.Journal.Poll.PollRules
 import com.comp350sec001group2.ekhoexplorer.Business.Notifications.NotificationService
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.EncodedPhoto
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoRepository
@@ -24,70 +34,257 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The signed-in user comes from [EhkoCache.activeUser]. */
 class FirestoreFeedRepository(
     private val service: FirestoreService,
     private val notifications: NotificationService,
     private val photos: PhotoRepository,
-) : FeedRepository {
+    private val clock: () -> Long = System::currentTimeMillis,
+    ) : FeedRepository {
 
-    private val state = MutableStateFlow<List<Post>>(emptyList())
+    private data class FeedSnapshot(
+        val userId: String = "",
+        val posts: List<Post> = emptyList(),
+    )
+
+    private data class FeedSession(
+        val userId: String,
+        val pollsById: Map<String, Poll>,
+        val pager: WeightedFeedPager<PageCursor>,
+    ) {
+        fun hasExpiredPoll(nowMillis: Long): Boolean =
+            pollsById.values.any { it.endsAtMillis <= nowMillis }
+    }
+
+
+    private val state = MutableStateFlow(FeedSnapshot())
+    private val pagingMutex = Mutex()
+    private var session: FeedSession? = null
 
     // Filtering lives here (not in the loaded list) so blocking someone hides their posts instantly.
-    override val posts: Flow<List<Post>> = combine(state, EhkoCache.activeUserFlow) { list, user ->
-        list.filterNot { user.hidesPostsFrom(it.userId) }
-    }
+    override val posts: Flow<List<Post>> =
+        combine(state, EhkoCache.activeUserFlow) { snapshot, user ->
+            if (!user.isSignedIn || snapshot.userId != user.userId) {
+                emptyList()
+            } else {
+                snapshot.posts.filterNot { user.hidesPostsFrom(it.userId) }
+            }
+        }
 
-    private val pager = Pager { cursor -> service.execute(GetFeedPageQuery(PAGE_SIZE, cursor)) }
-
-    // Get posts: load the next page, then mark which ones I have voted on.
     override suspend fun loadMore() {
-        loadNextPage()
-        keepLoadingWhileFeedLooksEmpty()
-    }
+        pagingMutex.withLock {
+            val user = EhkoCache.activeUser
 
-    // Get posts: load the next page, then mark which ones I have voted on.
-    private suspend fun loadNextPage() {
-        val page = pager.loadNext()
-        if (page.isEmpty()) return
-        val fresh = withMyVotes(page)
-        state.update { current ->
-            val known = current.mapTo(HashSet()) { it.id }
-            current + fresh.filter { it.id !in known }
+            if (!user.isSignedIn) {
+                clearLocked()
+                return@withLock
+            }
+
+            val current = session
+
+            if (current == null ||
+                current.userId != user.userId ||
+                current.hasExpiredPoll(clock())
+            ) {
+                refreshLocked()
+                return@withLock
+            }
+
+            val candidates = current.pager.nextPage(PAGE_SIZE) {
+                !user.hidesPostsFrom(it.userId)
+            }
+
+            if (candidates.isEmpty()) {
+                current.pager.acceptPage()
+                return@withLock
+            }
+
+            // Keep the page pending until this read succeeds.
+            val fresh = withMyVotes(candidates, user.userId)
+
+            if (EhkoCache.activeUser.userId != user.userId) {
+                return@withLock
+            }
+
+            state.update { snapshot ->
+                if (snapshot.userId != user.userId) {
+                    snapshot
+                } else {
+                    val known = snapshot.posts.mapTo(HashSet()) { it.id }
+
+                    snapshot.copy(
+                        posts = snapshot.posts +
+                            fresh.filter { it.id !in known },
+                    )
+                }
+            }
+
+            current.pager.acceptPage()
         }
     }
 
-    // Reload the first page. The old list stays on screen until the new one arrives.
+    /** Keeps the old feed visible until the replacement first page is ready. */
     override suspend fun refresh() {
-        pager.reset()
-        state.value = withMyVotes(pager.loadNext())
-        keepLoadingWhileFeedLooksEmpty()
-    }
-
-    // If every loaded post is from a hidden or blocked account, look further before the screen
-    // says there are no posts. Gives up after a few pages.
-    private suspend fun keepLoadingWhileFeedLooksEmpty() {
-        var extraPages = 0
-        while (pager.hasMore && extraPages < MAX_EXTRA_PAGES && isVisibleFeedEmpty()) {
-            loadNextPage()
-            extraPages++
+        pagingMutex.withLock {
+            refreshLocked()
         }
     }
 
-    private fun isVisibleFeedEmpty(): Boolean {
+    private suspend fun refreshLocked() {
         val user = EhkoCache.activeUser
-        return state.value.none { !user.hidesPostsFrom(it.userId) }
+
+        if (!user.isSignedIn) {
+            clearLocked()
+            return
+        }
+
+        val replacement = createSession(user.userId)
+
+        val candidates = replacement.pager.nextPage(PAGE_SIZE) {
+            !user.hidesPostsFrom(it.userId)
+        }
+
+        val fresh = withMyVotes(candidates, user.userId)
+
+        if (EhkoCache.activeUser.userId != user.userId) return
+
+        replacement.pager.acceptPage()
+        session = replacement
+
+        state.value = FeedSnapshot(
+            userId = user.userId,
+            posts = fresh,
+        )
     }
 
-    // Like or dislike: update the screen immediately, then confirm with the database.
+    /** Builds a new ranking session without changing the currently displayed feed. */
+    private suspend fun createSession(userId: String): FeedSession {
+        val followingPager = Pager { cursor ->
+            service.execute(
+                GetFollowingIdsPageQuery(
+                    followerId = userId,
+                    after = cursor,
+                ),
+            )
+        }
+
+        val followingIds = HashSet<String>()
+
+        while (followingPager.hasMore) {
+            followingIds.addAll(followingPager.loadNext())
+        }
+
+        val queryTime = clock()
+
+        val pollPager = Pager { cursor ->
+            service.execute(
+                GetActiveFeedPollsPageQuery(
+                    nowMillis = queryTime,
+                    after = cursor,
+                ),
+            )
+        }
+
+        val candidatePolls = mutableListOf<Poll>()
+
+        while (pollPager.hasMore) {
+            candidatePolls.addAll(pollPager.loadNext())
+        }
+
+        val candidatePosts = mutableListOf<Post>()
+
+        for (ids in candidatePolls.map { it.id }.distinct().chunked(ID_BATCH_SIZE)) {
+            candidatePosts.addAll(
+                service.execute(GetFeedPostsByIdsQuery(ids)),
+            )
+        }
+
+        // Some polls may have expired while the data was being loaded.
+        val rankedAt = clock()
+
+        val pollsById = candidatePolls
+            .filter { PollRules.isVotingOpen(it, rankedAt) }
+            .associateBy { it.id }
+
+        val activePosts = candidatePosts
+            .filter { it.isVerification && it.pollId in pollsById }
+            .distinctBy { it.id }
+            .sortedWith(
+                FeedRanking.comparator(
+                    followingIds = followingIds,
+                    pollsById = pollsById,
+                    nowMillis = rankedAt,
+                ),
+            )
+
+        val followingLoaders:
+            List<suspend (PageCursor?) -> FeedPostPage<PageCursor>> =
+            followingIds.sorted().chunked(ID_BATCH_SIZE).map { authorIds ->
+
+                val loader: suspend (PageCursor?) -> FeedPostPage<PageCursor> =
+                    { cursor ->
+                        val page = service.execute(
+                            GetFollowingFeedPageQuery(
+                                authorIds = authorIds,
+                                pageSize = PAGE_SIZE,
+                                after = cursor,
+                            ),
+                        )
+
+                        FeedPostPage<PageCursor>(
+                            items = page.items,
+                            nextCursor = page.nextCursor,
+                        )
+                    }
+
+                loader
+            }
+
+        val pager = WeightedFeedPager<PageCursor>(
+            activePollPosts = activePosts,
+            followingIds = followingIds,
+            followingLoaders = followingLoaders,
+            generalLoader = { cursor ->
+                val page = service.execute(
+                    GetFeedPageQuery(
+                        pageSize = PAGE_SIZE,
+                        after = cursor,
+                    ),
+                )
+
+                FeedPostPage(
+                    items = page.items,
+                    nextCursor = page.nextCursor,
+                )
+            },
+        )
+
+        return FeedSession(
+            userId = userId,
+            pollsById = pollsById,
+            pager = pager,
+        )
+    }
+
+    // Voting uses the existing transaction and notification behavior.
     override suspend fun vote(postId: String, tapped: Vote) {
-        val original = state.value.firstOrNull { it.id == postId }?: service.execute(GetPostQuery(postId))?: return
-        replace(original.withVote(tapped))
+        val actorId = EhkoCache.activeUser.userId
+
+        val original = state.value.posts.firstOrNull { it.id == postId }
+            ?: service.execute(GetPostQuery(postId))
+            ?: return
+
+        replace(original.withVote(tapped), actorId)
+
         val result = try {
-            service.execute(VoteOnFeedPostTransaction(postId, EhkoCache.activeUser.userId, tapped))
+            service.execute(
+                VoteOnFeedPostTransaction(postId, actorId, tapped),
+            )
         } catch (e: FirestoreException) {
-            replace(original)          // undo just this post
+            replace(original, actorId)
             throw e
         }
 
@@ -123,49 +320,132 @@ class FirestoreFeedRepository(
         }
     }
 
-    // Add a post, then reload so it appears at the top.
-    override suspend fun addPost(caption: String, imageUrls: List<String>, photos: List<EncodedPhoto>) {
+    override suspend fun addPost(
+        caption: String,
+        imageUrls: List<String>,
+        photos: List<EncodedPhoto>,
+    ) {
         val user = EhkoCache.activeUser
+
         if (photos.isEmpty()) {
-            service.execute(AddFeedPostCommand(user.userId, user.userName, user.avatarUrl, imageUrls, caption))
+            service.execute(
+                AddFeedPostCommand(
+                    user.userId,
+                    user.userName,
+                    user.avatarUrl,
+                    imageUrls,
+                    caption,
+                ),
+            )
         } else {
             if (imageUrls.isNotEmpty()) {
-                throw FirestoreException(FirestoreErrorKind.INVALID_ARGUMENT, "A post uses image URLs or stored photos, not both")
+                throw FirestoreException(
+                    FirestoreErrorKind.INVALID_ARGUMENT,
+                    "A post uses image URLs or stored photos, not both",
+                )
             }
+
             service.execute(
-                AddFeedPostWithPhotosBatch(FirestoreIds.newId(), user.userId, user.userName, user.avatarUrl, caption, photos),
+                AddFeedPostWithPhotosBatch(
+                    FirestoreIds.newId(),
+                    user.userId,
+                    user.userName,
+                    user.avatarUrl,
+                    caption,
+                    photos,
+                ),
             )
         }
+
         refresh()
     }
 
-    // Delete in the database first, then drop it from the screen.
     override suspend fun deletePost(postId: String) {
-        service.execute(DeleteFeedPostCommand(postId, EhkoCache.activeUser.userId))
+        val userId = EhkoCache.activeUser.userId
+
+        service.execute(DeleteFeedPostCommand(postId, userId))
+
+        pagingMutex.withLock {
+            if (session?.userId == userId) {
+                session?.pager?.exclude(postId)
+            }
+
+            state.update { snapshot ->
+                if (snapshot.userId != userId) {
+                    snapshot
+                } else {
+                    snapshot.copy(
+                        posts = snapshot.posts.filterNot { it.id == postId },
+                    )
+                }
+            }
+        }
+
         photos.forget(postId)
-        state.update { list -> list.filterNot { it.id == postId } }
     }
 
     override suspend fun clear() {
-        pager.reset()
-        state.value = emptyList()
+        pagingMutex.withLock {
+            clearLocked()
+        }
+    }
+
+    private fun clearLocked() {
+        session = null
+        state.value = FeedSnapshot()
     }
 
     override fun onCommentAdded(postId: String) {
-        state.update { list -> list.map { if (it.id == postId) it.copy(commentCount = it.commentCount + 1) else it } }
+        val userId = EhkoCache.activeUser.userId
+
+        state.update { snapshot ->
+            if (snapshot.userId != userId) {
+                snapshot
+            } else {
+                snapshot.copy(
+                    posts = snapshot.posts.map { post ->
+                        if (post.id == postId) {
+                            post.copy(commentCount = post.commentCount + 1)
+                        } else {
+                            post
+                        }
+                    },
+                )
+            }
+        }
     }
 
-    private suspend fun withMyVotes(page: List<Post>): List<Post> {
+    private suspend fun withMyVotes(
+        page: List<Post>,
+        userId: String,
+    ): List<Post> {
         if (page.isEmpty()) return page
-        val votes = service.execute(GetFeedVotesQuery(EhkoCache.activeUser.userId, page.map { it.id }))
-        return page.map { it.copy(myVote = votes[it.id] ?: Vote.NONE) }
+
+        val votes = service.execute(
+            GetFeedVotesQuery(userId, page.map { it.id }),
+        )
+
+        return page.map { post ->
+            post.copy(myVote = votes[post.id] ?: Vote.NONE)
+        }
     }
 
-    private fun replace(post: Post) =
-        state.update { list -> list.map { if (it.id == post.id) post else it } }
+    private fun replace(post: Post, userId: String) {
+        state.update { snapshot ->
+            if (snapshot.userId != userId) {
+                snapshot
+            } else {
+                snapshot.copy(
+                    posts = snapshot.posts.map {
+                        if (it.id == post.id) post else it
+                    },
+                )
+            }
+        }
+    }
 
     private companion object {
         const val PAGE_SIZE = 10
-        const val MAX_EXTRA_PAGES = 5
+        const val ID_BATCH_SIZE = 30
     }
 }
