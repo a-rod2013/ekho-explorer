@@ -17,6 +17,6 @@ interface CommentRepository {
     val streamError: Flow<com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreErrorKind?>
 
     suspend fun loadMore()
-    suspend fun add(text: String)
+    suspend fun add(text: String, parentCommentId: String? = null)
     suspend fun vote(commentId: String, tapped: Vote)
 }

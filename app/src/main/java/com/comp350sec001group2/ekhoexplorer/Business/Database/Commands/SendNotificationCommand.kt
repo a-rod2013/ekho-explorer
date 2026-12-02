@@ -21,6 +21,20 @@ class SendNotificationCommand(
 ) : FirestoreCommand<Unit>() {
 
     override suspend fun run(db: FirestoreContext) {
+        val notificationRef = db.document(
+            NotificationFields.USERS,
+            recipientId,
+            NotificationFields.COLLECTION,
+            notificationId,
+        )
+
+        val receiptRef = db.document(
+            NotificationFields.USERS,
+            actorId,
+            NotificationFields.EVENTS_COLLECTION,
+            NotificationFields.eventReceiptId(recipientId, notificationId),
+        )
+
         val fields = mutableMapOf<String, Any?>(
             NotificationFields.TYPE to type.name,
             NotificationFields.ACTOR_ID to actorId,
@@ -32,7 +46,29 @@ class SendNotificationCommand(
         )
         actorAvatarUrl?.let { fields[NotificationFields.ACTOR_AVATAR_URL] = it }
         commentId?.let { fields[NotificationFields.COMMENT_ID] = it }
-        db.document(NotificationFields.USERS, recipientId, NotificationFields.COLLECTION, notificationId)
-            .set(fields).await()
+        db.firestore.runTransaction<Unit> { tx ->
+            val receipt = tx.get(receiptRef)
+
+            if (!receipt.exists()) {
+                // Check older notifications that predate event receipts.
+                // All reads happen before any writes.
+                val existing = tx.get(notificationRef)
+
+                tx.set(
+                    receiptRef,
+                    mapOf(
+                        "recipientId" to recipientId,
+                        "notificationId" to notificationId,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+
+                if (!existing.exists()) {
+                    tx.set(notificationRef, fields)
+                }
+            }
+
+            Unit
+        }.await()
     }
 }

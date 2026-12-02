@@ -19,11 +19,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.AppNotification
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.NotificationType
-import com.comp350sec001group2.ekhoexplorer.ui.components.CommentsSheet
 import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.viewmodels.NotificationsUIState
 import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.viewmodels.NotificationsViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.viewmodels.notificationsViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.components.InfoMessage
+import com.comp350sec001group2.ekhoexplorer.ui.components.NotificationPostSheet
 import com.comp350sec001group2.ekhoexplorer.ui.components.NotificationRow
 import com.comp350sec001group2.ekhoexplorer.ui.components.NotificationsToggleRow
 import com.comp350sec001group2.ekhoexplorer.ui.components.rememberErrorSnackbarState
@@ -37,7 +37,7 @@ fun NotificationsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    // Tapping a notification marks it read and shows the post's comments.
+    // Tapping a notification marks it read and opens the post with its comments.
     var openPostId by rememberSaveable { mutableStateOf<String?>(null) }
 
     NotificationsScreenContent(
@@ -51,7 +51,10 @@ fun NotificationsScreen(
     )
 
     openPostId?.let { postId ->
-        CommentsSheet(postId = postId, onDismiss = { openPostId = null })
+        NotificationPostSheet(
+            postId = postId,
+            onDismiss = { openPostId = null },
+        )
     }
 }
 
