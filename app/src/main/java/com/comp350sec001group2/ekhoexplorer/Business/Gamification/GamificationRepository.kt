@@ -6,7 +6,9 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,9 +20,54 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.tasks.await
 
 class GamificationRepository(private val service: FirestoreService) {
+    // Read the existing wallets so claims and slot spins need no extra writes.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeLeaderboard(userId: String): Flow<List<TokenLeader>> = flow {
+        require(userId.isNotBlank())
+        val observations = service.execute(JournalObservationSource(userId))
+        val firestore = observations.firestore
+        val query = firestore.collection("gamification")
+            .orderBy("balance", Query.Direction.DESCENDING)
+            .limit(10)
+
+        emitAll(query.observeLeaderboardWallets().distinctUntilChanged().mapLatest { wallets ->
+            coroutineScope {
+                wallets.map { (id, balance) ->
+                    async {
+                        // Individual profile reads are already allowed by the user rules.
+                        val profile = firestore.collection("users").document(id).get().await()
+                        TokenLeader(
+                            userId = id,
+                            username = profile.getString("username")
+                                ?.takeIf { it.isNotBlank() } ?: "Explorer",
+                            balance = balance,
+                        )
+                    }
+                }.awaitAll()
+            }
+        })
+    }
+
+    private fun Query.observeLeaderboardWallets(): Flow<List<Pair<String, Long>>> = callbackFlow {
+        val listener = addSnapshotListener { snapshot, error ->
+            if (error != null) close(error)
+            else if (snapshot != null) {
+                try {
+                    trySend(snapshot.documents.map { document ->
+                        val balance = requireNotNull(document.getLong("balance"))
+                        check(balance >= 0L) { "The token balance is invalid." }
+                        document.id to balance
+                    })
+                } catch (failure: Exception) { close(failure) }
+            }
+        }
+        awaitClose { listener.remove() }
+    }.conflate()
+
     fun observeTokens(userId: String): Flow<TokenBalance> = flow {
         require(userId.isNotBlank())
         val observations = service.execute(JournalObservationSource(userId))
@@ -100,3 +147,9 @@ class GamificationRepository(private val service: FirestoreService) {
 
     private companion object { const val TOKENS_PER_OBSERVATION = 4L }
 }
+
+data class TokenLeader(
+    val userId: String,
+    val username: String,
+    val balance: Long,
+)

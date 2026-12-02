@@ -20,6 +20,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -44,6 +46,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.slotMach
 import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.slotMachine.SlotReelCount
 import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.slotMachine.SpinControls
 import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.tokens.TokenDetails
+import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.leaderboard.LeaderboardDetails
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import android.content.Context
@@ -100,6 +103,11 @@ fun GamificationMain(
     val chosenMessage = remember(logic) { logic.chooseMessage() }
     val state by slots.uiState.collectAsStateWithLifecycle()
     val latestOnSpin by rememberUpdatedState(onSpin)
+    // Freeze immediately on the tap, before wallet listeners can show the result.
+    var pauseWalletUpdates by remember { mutableStateOf(state.busy) }
+    LaunchedEffect(state.busy) {
+        pauseWalletUpdates = state.busy
+    }
 
     val id = state.animationId
     val positions = remember(id) {
@@ -146,12 +154,16 @@ fun GamificationMain(
         state = state,
         reelPositions = positions,
         reelStrips = strips,
-        onSpin = slots::spin,
+        onSpin = {
+            slots.spin()
+            pauseWalletUpdates = slots.uiState.value.busy
+        },
         onIncreaseBet = slots::increaseBet,
         onBetAll = slots::betAll,
         onResetBet = slots::resetBet,
         onRetry = slots::retryBalance,
         modifier = modifier,
+        pauseWalletUpdates = pauseWalletUpdates || state.busy,
     )
 }
 
@@ -167,7 +179,9 @@ private fun GamificationContent(
     onRetry: () -> Unit,
     onResetBet: () -> Unit,
     modifier: Modifier = Modifier,
-    tokenContent: @Composable () -> Unit = { TokenDetails() },
+    pauseWalletUpdates: Boolean = state.busy,
+    tokenContent: @Composable (Boolean) -> Unit = { paused -> TokenDetails(pauseUpdates = paused) },
+    leaderboardContent: @Composable (Boolean) -> Unit = { paused -> LeaderboardDetails(pauseUpdates = paused) },
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -183,7 +197,8 @@ private fun GamificationContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            tokenContent()
+            tokenContent(pauseWalletUpdates)
+            leaderboardContent(pauseWalletUpdates)
 
             Column(
                 modifier = Modifier
@@ -324,12 +339,13 @@ private fun GamificationPreviewContent() {
         onBetAll = {},
         onRetry = {},
         onResetBet = {},
-        tokenContent = {
+        tokenContent = { _ ->
             Text(
                 text = "YOUR TOKENS · 120",
                 style = MaterialTheme.typography.headlineSmall,
             )
         },
+        leaderboardContent = { _ -> Text("Token leaderboard · Top 10 explorers") },
     )
 }
 

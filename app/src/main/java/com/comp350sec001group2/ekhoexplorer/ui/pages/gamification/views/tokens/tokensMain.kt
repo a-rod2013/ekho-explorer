@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,11 +57,16 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.viewmodels.tok
 internal fun TokenDetails(
     modifier: Modifier = Modifier,
     viewModel: TokenViewModel = tokenViewModel(),
+    pauseUpdates: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Keep the pre-spin display while Firebase receives the settled balance.
+    val displayedState = remember { mutableStateOf(uiState) }
+    if (!pauseUpdates) displayedState.value = uiState
 
     TokenDetailsContent(
-        uiState = uiState,
+        uiState = displayedState.value,
+        actionsEnabled = !pauseUpdates,
         onClaim = viewModel::claimTokens,
         onRetry = viewModel::retry,
         modifier = modifier,
@@ -82,6 +88,7 @@ private fun TokenDetailsContent(
     onClaim: () -> Unit,
     modifier: Modifier = Modifier,
     onRetry: () -> Unit = {},
+    actionsEnabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -163,7 +170,7 @@ private fun TokenDetailsContent(
 
                 Button(
                     onClick = onClaim,
-                    enabled = uiState.canClaim,
+                    enabled = actionsEnabled && uiState.canClaim,
                     modifier = Modifier
                         .widthIn(min = 96.dp)
                         .heightIn(min = 48.dp),
@@ -184,7 +191,7 @@ private fun TokenDetailsContent(
                     color = colors.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                TextButton(onClick = onRetry, enabled = !uiState.isClaiming) {
+                TextButton(onClick = onRetry, enabled = actionsEnabled && !uiState.isClaiming) {
                     Text("Retry")
                 }
             }
