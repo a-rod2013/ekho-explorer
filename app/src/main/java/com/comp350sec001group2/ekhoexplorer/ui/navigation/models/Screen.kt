@@ -70,6 +70,11 @@ sealed class Screen(
         title = "Settings"
     )
 
+    data object ThemeSettings: Screen(
+        destination = "theme_settings",
+        title = "Theme"
+    )
+
     // Opened when tapping a user's avatar / username in the feed
     data object UserProfile : Screen(
         destination = "userProfile/{userId}",

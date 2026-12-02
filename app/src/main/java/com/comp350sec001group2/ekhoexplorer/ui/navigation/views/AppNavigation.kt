@@ -1,5 +1,11 @@
 package com.comp350sec001group2.ekhoexplorer.ui.navigation.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.ThemeSettingsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import com.comp350sec001group2.ekhoexplorer.ui.theme.ThemeMode
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -65,6 +71,8 @@ import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 
 @Composable
 fun AppNavigation(
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     sessionViewModel: SessionViewModel = viewModel(factory = sessionViewModelFactory),
 ) {
     val authState by sessionViewModel.authState.collectAsStateWithLifecycle()
@@ -74,7 +82,9 @@ fun AppNavigation(
     } else {
         AppNavHost(
             authState = authState,
-            onSignOut = sessionViewModel::signOut
+            onSignOut = sessionViewModel::signOut,
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange
         )
     }
 }
@@ -82,7 +92,9 @@ fun AppNavigation(
 @Composable
 private fun AppNavHost(
     authState: AuthState,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit
 ) {
     val navController = rememberNavController()
 
@@ -157,25 +169,19 @@ private fun AppNavHost(
                     },
                     accountMenu = if (currentDestination == Screen.Profile.destination) {
                         {
-
-                            AccountMenu(
-                                username = profileUiState.username,
-                                onSignOut = onSignOut,
-                                onChangePassword = {
-                                    navController.navigate(Screen.ChangePassword.destination)
-                                },
-                                onRequestUsernameChange = {
-                                    navController.navigate(Screen.UsernameChange.destination)
-                                },
-                                journal = com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings(
-                                    journalPrivate = privacyState.journalPrivate,
-                                    busy = privacyState.busy,
-                                    message = privacyState.message,
-                                    onSetPrivate = privacyViewModel::onSetPrivate,
-                                    onClearPins = privacyViewModel::onClearPins,
-                                    onMessageShown = privacyViewModel::onMessageShown,
+                            IconButton(
+                                onClick = {
+                                    navController.navigate(Screen.Settings.destination) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = "Open settings",
+                                    tint = AppStyle.colors.textSecondary
                                 )
-                            )
+                            }
                         }
                     } else {
                         null
@@ -222,9 +228,12 @@ private fun AppNavHost(
                         Screen.VisitorCard.destination -> "Species Card"
                         Screen.Games.destination -> "Games"
 
+                        Screen.ThemeSettings.destination -> "Theme"
+
                         else -> null
                     },
                     onBackClick = if (
+                        currentDestination == Screen.ThemeSettings.destination ||
                         currentDestination == Screen.Settings.destination ||
                         currentDestination == Screen.Species.destination ||
                         currentDestination == Screen.JournalCard.destination ||
@@ -552,7 +561,23 @@ private fun AppNavHost(
 
                 composable(Screen.Settings.destination) {
                     SettingsScreen(
+                        journal = JournalMenuSettings(
+                            journalPrivate = privacyState.journalPrivate,
+                            busy = privacyState.busy,
+                            message = privacyState.message,
+                            onSetPrivate = privacyViewModel::onSetPrivate,
+                            onClearPins = privacyViewModel::onClearPins,
+                            onMessageShown = privacyViewModel::onMessageShown
+                        ),
                         username = profileUiState.username,
+                        onOpenTheme = {
+                            navController.navigate(Screen.ThemeSettings.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        notificationEnabled = notificationsState.notificationsEnabled,
+                        onNotificationEnabledChange = notificationsViewModel::onSetEnabled,
+
                         onChangePassword = {
                             navController.navigate(Screen.ChangePassword.destination) {
                                 launchSingleTop = true
@@ -564,6 +589,13 @@ private fun AppNavHost(
                             }
                         },
                         onSignOut = onSignOut
+                    )
+                }
+
+                composable(Screen.ThemeSettings.destination) {
+                    ThemeSettingsScreen(
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange
                     )
                 }
 

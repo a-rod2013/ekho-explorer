@@ -1,5 +1,14 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views
 
+import androidx.compose.material.icons.filled.Palette
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.components.SettingsJournalSection
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.components.SettingsToggleItem
+import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.filled.DeleteOutline
+import com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.components.SettingsThemeSelector
+import com.comp350sec001group2.ekhoexplorer.ui.theme.ThemeMode
 import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.components.SettingsItem
 import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.components.SettingsSectionTitle
 import androidx.compose.foundation.background
@@ -42,9 +51,13 @@ import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 @Composable
 fun SettingsScreen(
     username: String,
+    onOpenTheme: () -> Unit,
     onChangePassword: () -> Unit,
+    journal: JournalMenuSettings,
     onRequestUsernameChange: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    notificationEnabled: Boolean,
+    onNotificationEnabledChange: (Boolean) -> Unit
 ) {
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -76,6 +89,8 @@ fun SettingsScreen(
                 .padding(horizontal = dimensions.lg, vertical = dimensions.md),
             verticalArrangement = Arrangement.spacedBy(dimensions.sm)
         ) {
+
+            // Account information
             SettingsSectionTitle("Your account")
 
             Row(
@@ -122,6 +137,35 @@ fun SettingsScreen(
                 onClick = onRequestUsernameChange
             )
 
+            // Notification preferences
+            HorizontalDivider(color = colors.divider)
+
+            SettingsSectionTitle("Notifications")
+
+            SettingsToggleItem(
+                title = "Enable notifications",
+                description = "Receive updates about likes and comments",
+                checked = notificationEnabled,
+                onCheckedChange = onNotificationEnabledChange
+            )
+
+            // Appearance preferences
+            HorizontalDivider(color = colors.divider)
+
+            SettingsSectionTitle("Appearance")
+
+            SettingsItem(
+                title = "Theme",
+                icon = Icons.Filled.Palette,
+                onClick = onOpenTheme
+            )
+
+            // Privacy Options
+            SettingsJournalSection(
+                journal = journal
+            )
+
+            // About the application
             HorizontalDivider(color = colors.divider)
 
             SettingsSectionTitle("About")
@@ -132,36 +176,38 @@ fun SettingsScreen(
                 onClick = { showAboutDialog = true },
                 showChevron = false
             )
+
+            // Separating sign-out button from rest of settings list, making it a fixed button at the bottom of the page
+            HorizontalDivider(color = colors.divider)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        showSignOutConfirmation = true
+                    }
+                    .padding(
+                        vertical = dimensions.lg
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(dimensions.md)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+
+                Text(
+                    text = "Sign out",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
         }
 
-        // Separating sign-out button from rest of settings list, making it a fixed button at the bottom of the page
-        HorizontalDivider(color = colors.divider)
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    showSignOutConfirmation = true
-                }
-                .padding(
-                    horizontal = dimensions.lg,
-                    vertical = dimensions.lg
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(dimensions.md)
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error
-            )
-
-            Text(
-                text = "Sign out",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
 
     }
 
@@ -195,7 +241,6 @@ fun SettingsScreen(
     }
 
     // Displays the app information
-
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = {

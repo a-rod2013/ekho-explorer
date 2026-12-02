@@ -47,8 +47,7 @@ fun NotificationsScreen(
             if (!notification.isRead) viewModel.onMarkRead(notification.id)
             openPostId = notification.postId
         },
-        onMarkAllRead = viewModel::onMarkAllRead,
-        onEnabledChange = viewModel::onSetEnabled,
+        onMarkAllRead = viewModel::onMarkAllRead
     )
 
     openPostId?.let { postId ->
@@ -62,8 +61,7 @@ fun NotificationsScreenContent(
     onBack: () -> Unit,
     onNotificationClick: (AppNotification) -> Unit,
     onMarkAllRead: () -> Unit,
-    onEnabledChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier
 ) {
     val snackbarHostState = rememberErrorSnackbarState(uiState.error)
 
@@ -75,12 +73,8 @@ fun NotificationsScreenContent(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         ) { padding ->
         LazyColumn(modifier = Modifier.padding(padding).fillMaxSize()) {
-            item {
-                NotificationsToggleRow(enabled = uiState.notificationsEnabled, onEnabledChange = onEnabledChange)
-                HorizontalDivider(color = AppStyle.colors.divider)
-            }
             if (!uiState.notificationsEnabled) {
-                item { InfoMessage("Notifications are off. Turn them on to see likes and comments.") }
+                item { InfoMessage("Notifications are off. Enable them in Settings to see likes and comments.") }
             } else if (uiState.notifications.isEmpty()) {
                 item { InfoMessage("Nothing yet. Likes and comments on your posts show up here.") }
             } else {
@@ -105,8 +99,7 @@ private fun NotificationsScreenPreview() {
             ),
             onBack = {},
             onNotificationClick = {},
-            onMarkAllRead = {},
-            onEnabledChange = {},
+            onMarkAllRead = {}
         )
     }
 }

@@ -16,28 +16,34 @@ import androidx.compose.runtime.remember
 import com.comp350sec001group2.ekhoexplorer.Business.Settings.ThemePreferenceStore
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
-            // Gets the persistent theme
+            // Accesses the persistent theme preferences.
             val themePreferenceStore = remember {
                 ThemePreferenceStore(applicationContext)
             }
 
-            // Initializes the saved theme
+            // Initializes the theme using the saved preference.
             var themeMode by rememberSaveable {
                 mutableStateOf(themePreferenceStore.getThemeMode())
             }
 
-            // Applies the theme everywhere
+            // Applies the selected theme throughout the application.
             EkhoExplorerTheme(
                 darkTheme = themeMode.isDark()
             ) {
-                AppNavigation()
+                AppNavigation(
+                    themeMode = themeMode,
+                    onThemeModeChange = { newMode ->
+                        themeMode = newMode
+                        themePreferenceStore.setThemeMode(newMode)
+                    }
+                )
             }
-
         }
     }
 }
