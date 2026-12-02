@@ -27,6 +27,7 @@ fun PostCard(
     onHideUser: () -> Unit = {},
     onBlockUser: () -> Unit = {},
     onUserClick: ((userId: String) -> Unit)? = null,
+    showMenu: Boolean = true,
 ) {
     val d = AppStyle.dimens
     Column(modifier = modifier.fillMaxWidth().background(AppStyle.colors.background)) {
@@ -36,13 +37,15 @@ fun PostCard(
             userId = post.userId,
             onUserClick = onUserClick,
         ) {
-            PostMenu(
-                username = post.username,
-                isOwner = isOwner,
-                onDelete = onDelete,
-                onHideUser = onHideUser,
-                onBlockUser = onBlockUser,
-            )
+            if (showMenu) {
+                PostMenu(
+                    username = post.username,
+                    isOwner = isOwner,
+                    onDelete = onDelete,
+                    onHideUser = onHideUser,
+                    onBlockUser = onBlockUser,
+                )
+            }
         }
         when {
             post.photoCount > 0 -> PhotoCarousel(postId = post.id, count = post.photoCount)

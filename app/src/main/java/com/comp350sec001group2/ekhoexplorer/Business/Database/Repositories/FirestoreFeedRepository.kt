@@ -15,6 +15,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Pager
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedPageQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedVotesQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPostQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.VoteOnFeedPostTransaction
 import com.comp350sec001group2.ekhoexplorer.Business.Notifications.NotificationService
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.EncodedPhoto
@@ -81,7 +82,7 @@ class FirestoreFeedRepository(
 
     // Like or dislike: update the screen immediately, then confirm with the database.
     override suspend fun vote(postId: String, tapped: Vote) {
-        val original = state.value.firstOrNull { it.id == postId } ?: return
+        val original = state.value.firstOrNull { it.id == postId }?: service.execute(GetPostQuery(postId))?: return
         replace(original.withVote(tapped))
         val result = try {
             service.execute(VoteOnFeedPostTransaction(postId, EhkoCache.activeUser.userId, tapped))
@@ -90,16 +91,35 @@ class FirestoreFeedRepository(
             throw e
         }
 
-        // Tell the author about a new like, or take the notice back if the like was removed.
-        if (result == Vote.UP) {
+        val previousType = when (result.previousVote) {
+            Vote.UP -> NotificationType.POST_LIKE
+            Vote.DOWN -> NotificationType.POST_DISLIKE
+            Vote.NONE -> null
+        }
+
+        if (previousType != null && result.previousVote != result.vote) {
+            notifications.retract(
+                type = previousType,
+                postId = postId,
+                recipientId = original.userId,
+                eventId = result.previousEventId,
+            )
+        }
+
+        val nextType = when (result.vote) {
+            Vote.UP -> NotificationType.POST_LIKE
+            Vote.DOWN -> NotificationType.POST_DISLIKE
+            Vote.NONE -> null
+        }
+
+        if (nextType != null) {
             notifications.send(
-                NotificationType.POST_LIKE,
+                type = nextType,
                 postId = postId,
                 preview = original.caption,
                 recipientId = original.userId,
+                eventId = result.eventId,
             )
-        } else if (original.myVote == Vote.UP) {
-            notifications.retract(NotificationType.POST_LIKE, postId = postId, recipientId = original.userId)
         }
     }
 

@@ -12,6 +12,7 @@ data class Comment(
     val upCount: Int,
     val downCount: Int,
     val myVote: Vote = Vote.NONE,
+    val parentCommentId: String? = null,
 ) {
     /** Returns the comment after the user taps [tapped]. Tapping the active vote clears it. */
     fun withVote(tapped: Vote): Comment {
