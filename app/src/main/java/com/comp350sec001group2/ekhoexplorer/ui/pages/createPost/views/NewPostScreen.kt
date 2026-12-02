@@ -46,6 +46,16 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.createPost.viewmodels.newPo
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import android.net.Uri
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * creates a feed post with a caption and up to 5 photos
@@ -67,10 +77,39 @@ fun NewPostScreen(
 
     val snackbar = remember { SnackbarHostState() }
     val d = AppStyle.dimens
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var showMediaChoice by rememberSaveable {
+        mutableStateOf(initialCaption.isBlank() && state.photos.isEmpty())
+    }
+
+    var pendingUri by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+
+    var pendingPath by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(viewModel.photoLimit),
     ) { uris -> viewModel.onPhotosPicked(uris) }
+
+    val camera = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingUri
+
+        if (success && uri != null) {
+            viewModel.onPhotosPicked(listOf(Uri.parse(uri)))
+        } else {
+            pendingPath?.let { File(it).delete() }
+        }
+
+        pendingUri = null
+        pendingPath = null
+    }
 
     LaunchedEffect(state.posted) { if (state.posted) onBack() }
     LaunchedEffect(state.message) {
@@ -123,11 +162,11 @@ fun NewPostScreen(
             )
 
             OutlinedButton(
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onClick = { showMediaChoice = true },
                 enabled = !state.isPosting && state.photos.size < viewModel.photoLimit,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Choose photos (${state.photos.size} of ${viewModel.photoLimit})")
+                Text("Add photos (${state.photos.size} of ${viewModel.photoLimit})")
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(d.sm)) {
@@ -166,5 +205,96 @@ fun NewPostScreen(
                 }
             }
         }
+    }
+
+    if (showMediaChoice) {
+        AlertDialog(
+            onDismissRequest = { showMediaChoice = false },
+            title = { Text("Add a photo") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(d.sm)
+                ) {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            showMediaChoice = false
+
+                            try {
+                                val directory = File(
+                                    context.filesDir,
+                                    "observations"
+                                )
+                                check(
+                                    directory.isDirectory ||
+                                        directory.mkdirs()
+                                )
+
+                                val file = File.createTempFile(
+                                    "feed_photo_",
+                                    ".jpg",
+                                    directory
+                                )
+
+                                pendingPath = file.absolutePath
+
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    file
+                                )
+
+                                pendingUri = uri.toString()
+                                camera.launch(uri)
+                            } catch (e: Exception) {
+                                pendingPath?.let { File(it).delete() }
+                                pendingPath = null
+                                pendingUri = null
+
+                                scope.launch {
+                                    snackbar.showSnackbar(
+                                        "Could not open the camera."
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Take a photo")
+                    }
+
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            showMediaChoice = false
+
+                            try {
+                                picker.launch(
+                                    PickVisualMediaRequest(
+                                        ActivityResultContracts
+                                            .PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            } catch (e: Exception) {
+                                scope.launch {
+                                    snackbar.showSnackbar(
+                                        "Could not open the photo picker."
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Choose from gallery")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { showMediaChoice = false }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
