@@ -23,6 +23,8 @@ import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 @Composable
 fun NotificationRow(notification: AppNotification, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val d = AppStyle.dimens
+    val isModeration = notification.type == NotificationType.POST_REMOVED ||
+        notification.type == NotificationType.PHOTO_REMOVED
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -41,10 +43,10 @@ fun NotificationRow(notification: AppNotification, onClick: () -> Unit, modifier
             )
             if (notification.preview.isNotBlank()) {
                 Text(
-                    text = notification.preview,
+                    text = if (isModeration) "Reason: ${notification.preview}" else notification.preview,
                     style = AppStyle.type.caption,
                     color = AppStyle.colors.textSecondary,
-                    maxLines = 2,
+                    maxLines = if (isModeration) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -69,6 +71,8 @@ private fun NotificationType.message(): String = when (this) {
     NotificationType.POST_LIKE -> "liked your post"
     NotificationType.COMMENT_LIKE -> "liked your comment"
     NotificationType.POST_COMMENT -> "commented on your post"
+    NotificationType.POST_REMOVED -> "removed your post"
+    NotificationType.PHOTO_REMOVED -> "removed a photo from your post"
 }
 
 

@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 const val MAX_OBSERVATION_PICTURES = 3
 
@@ -103,7 +104,7 @@ class ObservationComposerViewModel(
                 val observation = NewObservation(
                     card = identity.withSpeciesDetails(speciesDetails),
                     observedAt = clock(),
-                    isPublic = s.isPublic,
+                    isPublic = s.isPublic && EhkoCache.activeUser.canInteract,
                     location = (s.location as? LocationResult.Found)?.point,
                     photoSources = s.photos.map { uri ->
                         {

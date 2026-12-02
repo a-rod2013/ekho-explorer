@@ -49,7 +49,7 @@ fun PopularTrailsContent(
                 trail = trail,
                 distanceMeters = state.distances[trail.id],
                 isOwner = trail.ownerId == state.currentUserId && state.currentUserId.isNotEmpty(),
-                canRequestVerification = TrailRules.canRequestVerification(trail, me),
+                canRequestVerification = state.canInteract && TrailRules.canRequestVerification(trail, me),
                 onClick = { onOpenTrail(trail.id) },
                 onRequestVerification = { viewModel.onRequestVerification(trail.id) },
             )

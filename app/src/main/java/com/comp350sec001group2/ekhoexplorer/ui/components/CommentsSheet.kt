@@ -58,6 +58,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.Com
 import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.CommentsViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.commentsViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 /** Bottom sheet listing a post's comments, with votes and a box to add one. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -234,6 +235,7 @@ private fun CommentRow(comment: Comment, onVote: (Vote) -> Unit, modifier: Modif
 
 @Composable
 private fun CommentInput(onSend: (String) -> Unit, modifier: Modifier = Modifier) {
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     val d = AppStyle.dimens
     var text by rememberSaveable { mutableStateOf("") }
     Row(
@@ -243,14 +245,23 @@ private fun CommentInput(onSend: (String) -> Unit, modifier: Modifier = Modifier
     ) {
         OutlinedTextField(
             value = text,
+            enabled = activeUser.canInteract,
             onValueChange = { text = it.take(CommentFields.MAX_TEXT_LENGTH) },
-            placeholder = { Text("Add a comment", style = AppStyle.type.searchHint) },
+            placeholder = {
+                Text(
+                    if (activeUser.isSuspended)
+                        "Commenting is temporarily restricted"
+                    else
+                        "Add a comment",
+                    style = AppStyle.type.searchHint
+                )
+            },
             textStyle = AppStyle.type.searchText,
             maxLines = 4,
             modifier = Modifier.weight(1f),
         )
         IconButton(
-            enabled = text.isNotBlank(),
+            enabled = activeUser.canInteract && text.isNotBlank(),
             onClick = {
                 onSend(text)
                 text = ""
@@ -259,7 +270,10 @@ private fun CommentInput(onSend: (String) -> Unit, modifier: Modifier = Modifier
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.Send,
                 contentDescription = "Post comment",
-                tint = if (text.isNotBlank()) AppStyle.colors.accent else AppStyle.colors.textSecondary,
+                tint = if (activeUser.canInteract && text.isNotBlank())
+                    AppStyle.colors.accent
+                else
+                    AppStyle.colors.textSecondary,
             )
         }
     }

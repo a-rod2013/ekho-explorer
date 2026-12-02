@@ -22,6 +22,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 
@@ -32,7 +35,10 @@ fun VoteBar(
     myVote: Vote,
     onVote: (Vote) -> Unit,
     modifier: Modifier = Modifier,
+
 ) {
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
+
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(AppStyle.dimens.sm)) {
         VoteButton(
             icon = if (myVote == Vote.UP) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
@@ -41,7 +47,9 @@ fun VoteBar(
             active = myVote == Vote.UP,
             activeColor = AppStyle.colors.upvote,
             onClick = { onVote(Vote.UP) },
+            enabled = activeUser.canInteract,
         )
+
         VoteButton(
             icon = if (myVote == Vote.DOWN) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
             description = "Thumbs down",
@@ -49,6 +57,7 @@ fun VoteBar(
             active = myVote == Vote.DOWN,
             activeColor = AppStyle.colors.downvote,
             onClick = { onVote(Vote.DOWN) },
+            enabled = activeUser.canInteract,
         )
     }
 }
@@ -61,13 +70,22 @@ private fun VoteButton(
     active: Boolean,
     activeColor: Color,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val d = AppStyle.dimens
-    val tint = if (active) activeColor else AppStyle.colors.textSecondary
+    val tint = when {
+        !enabled -> AppStyle.colors.textSecondary.copy(alpha = 0.4f)
+        active -> activeColor
+        else -> AppStyle.colors.textSecondary
+    }
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(d.pill))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
             .heightIn(min = d.touchTarget)
             .padding(horizontal = d.md),
         verticalAlignment = Alignment.CenterVertically,

@@ -73,6 +73,31 @@ sealed class Screen(
         fun route(userId: String) = "userProfile/$userId"
     }
 
+    data object AdminDashboard : Screen(
+        destination = "adminDashboard",
+        title = "Admin Dashboard"
+    )
+
+    data object AdminUserManagement : Screen(
+        destination = "adminUserManagement",
+        title = "User Management"
+    )
+
+    data object AdminReports : Screen(
+        destination = "adminReports",
+        title = "Reports"
+    )
+
+    data object AdminContentModeration : Screen(
+        destination = "adminContentModeration",
+        title = "Content Moderation"
+    )
+
+    data object AdminModerationHistory : Screen(
+        destination = "adminModerationHistory",
+        title = "Moderation History"
+    )
+
     // Opened from the settings menu on the profile page
     data object UsernameChange : Screen(
         destination = "usernameChange",

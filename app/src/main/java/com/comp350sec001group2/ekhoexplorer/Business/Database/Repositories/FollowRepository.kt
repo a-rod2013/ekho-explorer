@@ -14,6 +14,9 @@ class FollowRepository(
         val me = EhkoCache.activeUser
 
         require(me.isSignedIn)
+        require(!follow || me.canInteract) {
+            "Following users is temporarily restricted."
+        }
 
         service.execute(
             SetFollowCommand(me.userId, targetUserId, follow)

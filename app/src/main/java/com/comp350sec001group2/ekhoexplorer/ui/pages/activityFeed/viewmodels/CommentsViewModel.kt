@@ -1,6 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels
 
 import androidx.lifecycle.ViewModel
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -41,8 +42,8 @@ class CommentsViewModel(private val repository: CommentRepository) : ViewModel()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CommentsUIState())
 
     fun loadMore() = launchGuarded { repository.loadMore() }
-    fun onSend(text: String) = launchGuarded { repository.add(text) }
-    fun onVote(commentId: String, tapped: Vote) = launchGuarded { repository.vote(commentId, tapped) }
+    fun onSend(text: String) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.add(text) }
+    fun onVote(commentId: String, tapped: Vote) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.vote(commentId, tapped) }
 
     private fun launchGuarded(block: suspend () -> Unit) {
         viewModelScope.launch {

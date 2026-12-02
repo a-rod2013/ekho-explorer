@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 data class JournalMenuSettings(
     val journalPrivate: Boolean,
@@ -36,7 +38,9 @@ fun AccountMenu(
     onChangePassword: (() -> Unit)? = null,
     onRequestUsernameChange: (() -> Unit)? = null,
     journal: JournalMenuSettings? = null,
+    onAdminDashboard: (() -> Unit)? = null,
 ) {
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     var confirmingClear by remember { mutableStateOf(false) }
@@ -73,16 +77,18 @@ fun AccountMenu(
             }
 
             if (journal != null) {
+                val canChangePrivacy = !journal.busy &&
+                    (activeUser.canInteract || !journal.journalPrivate)
                 DropdownMenuItem(
                     text = { Text("Journal is private") },
                     trailingIcon = {
                         androidx.compose.material3.Switch(
                             checked = journal.journalPrivate,
                             onCheckedChange = null,
-                            enabled = !journal.busy,
+                            enabled = canChangePrivacy,
                         )
                     },
-                    enabled = !journal.busy,
+                    enabled = canChangePrivacy,
                     onClick = { journal.onSetPrivate(!journal.journalPrivate) },
                     modifier = Modifier.testTag("journal-private-item"),
                 )
@@ -91,6 +97,17 @@ fun AccountMenu(
                     enabled = !journal.busy,
                     onClick = { expanded = false; confirmingClear = true },
                     modifier = Modifier.testTag("clear-pins-item"),
+                )
+            }
+
+            if (onAdminDashboard != null) {
+                DropdownMenuItem(
+                    text = { Text("Admin Dashboard") },
+                    onClick = {
+                        expanded = false
+                        onAdminDashboard()
+                    },
+                    modifier = Modifier.testTag("admin-dashboard-item")
                 )
             }
 

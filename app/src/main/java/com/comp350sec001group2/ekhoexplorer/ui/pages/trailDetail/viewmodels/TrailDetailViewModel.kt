@@ -35,6 +35,7 @@ data class TrailDetailUiState(
     val trail: Trail? = null,
     val viewerId: String = "",
     val isAdmin: Boolean = false,
+    val canInteract: Boolean = false,
     val isLoading: Boolean = true,
     val notFound: Boolean = false,
     val reviews: List<TrailReview> = emptyList(),
@@ -52,11 +53,11 @@ data class TrailDetailUiState(
 
     val canEdit: Boolean get() = trail != null && TrailRules.canEdit(trail, Viewer(viewerId, isAdmin, emptySet()))
 
-    val canRequestVerification: Boolean get() = trail != null && TrailRules.canRequestVerification(trail, Viewer(viewerId, isAdmin, emptySet()))
+    val canRequestVerification: Boolean get() = canInteract && trail != null && TrailRules.canRequestVerification(trail, Viewer(viewerId, isAdmin, emptySet()))
 
-    val canPromote: Boolean get() = isOwner
+    val canPromote: Boolean get() = isOwner && canInteract
 
-    val showReviewForm: Boolean get() = viewerId.isNotEmpty() && (myReview == null || editingReview)
+    val showReviewForm: Boolean get() = canInteract && viewerId.isNotEmpty() && (myReview == null || editingReview)
 
     fun canDelete(review: TrailReview): Boolean =
         viewerId.isNotEmpty() && (review.userId == viewerId || isOwner || isAdmin)
@@ -111,6 +112,7 @@ class TrailDetailViewModel(
                 trail = all.firstOrNull { it.id == trailId } ?: l.loaded.takeUnless { l.deleted },
                 viewerId = user.userId,
                 isAdmin = user.isAdmin,
+                canInteract = user.canInteract,
                 isLoading = l.isLoading,
                 notFound = l.notFound,
                 reviews = everyone.sortedWith(
@@ -161,6 +163,7 @@ class TrailDetailViewModel(
 
 
     fun onToggleHeart(reviewId: String) {
+        if (!EhkoCache.activeUser.canInteract) return
         viewModelScope.launch {
             guarded {
                 val now = repository.toggleHeart(trailId, reviewId)
@@ -194,6 +197,7 @@ class TrailDetailViewModel(
     fun onRemoveReviewPhoto(uri: Uri) = local.update { it.copy(reviewPhotos = it.reviewPhotos - uri) }
 
     fun onEditReview() {
+        if (!EhkoCache.activeUser.canInteract) return
         val mine = local.value.myReview ?: return
         local.update { it.copy(editingReview = true, reviewRating = mine.rating, reviewText = mine.caption, reviewPhotos = emptyList()) }
     }
@@ -201,6 +205,7 @@ class TrailDetailViewModel(
     fun onCancelEdit() = local.update { it.copy(editingReview = false, reviewRating = 0, reviewText = "", reviewPhotos = emptyList()) }
 
     fun onSubmitReview() {
+        if (!EhkoCache.activeUser.canInteract) return
         val current = local.value
         if (current.isPosting) return
         if (current.reviewRating !in 1..5) {
@@ -218,6 +223,10 @@ class TrailDetailViewModel(
                         }
                     },
                 )
+                if (!EhkoCache.activeUser.canInteract) {
+                    local.update { it.copy(isPosting = false, message = "Review submission is temporarily restricted.") }
+                    return@launch
+                }
                 repository.saveReview(trailId, current.reviewRating, current.reviewText, prepared)
                 loadReviews()
                 local.update { it.copy(editingReview = false, reviewRating = 0, reviewText = "", reviewPhotos = emptyList(), isPosting = false) }
@@ -242,6 +251,7 @@ class TrailDetailViewModel(
     }
 
     fun onSetPromoted(reviewId: String, index: Int, promote: Boolean) {
+        if (!EhkoCache.activeUser.canInteract) return
         val current = state.value
         if (promote && !current.isPromoted(reviewId, index) && (current.trail?.galleryPhotos?.size ?: 0) >= TrailLimits.PROMOTED_PHOTOS) {
             local.update { it.copy(message = "The gallery holds at most ${TrailLimits.PROMOTED_PHOTOS} pictures from reviews. Remove one first.") }
@@ -251,6 +261,7 @@ class TrailDetailViewModel(
     }
 
     fun onRequestVerification() {
+        if (!EhkoCache.activeUser.canInteract) return
         viewModelScope.launch { guarded { repository.requestVerification(trailId) } }
     }
 

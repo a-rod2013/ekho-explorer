@@ -265,10 +265,10 @@ class TrailWizardViewModel(
     }
 
     fun onVisibilityChange(value: TrailVisibility) = _state.update {
-        it.copy(visibility = value, requestVerification = it.requestVerification && value == TrailVisibility.PUBLIC)
+        if (!EhkoCache.activeUser.canInteract && value != TrailVisibility.PRIVATE) it else it.copy(visibility = value, requestVerification = it.requestVerification && value == TrailVisibility.PUBLIC)
     }
 
-    fun onRequestVerificationChange(value: Boolean) = _state.update { it.copy(requestVerification = value && it.canRequestReview) }
+    fun onRequestVerificationChange(value: Boolean) = _state.update { it.copy(requestVerification = value && it.canRequestReview && EhkoCache.activeUser.canInteract) }
 
     fun onPhotosPicked(uris: List<Uri>) = _state.update {
         val merged = (it.photos + uris).distinct()
@@ -285,6 +285,10 @@ class TrailWizardViewModel(
     fun onSave() {
         val current = _state.value
         if (current.isSaving) return
+        if (!EhkoCache.activeUser.canInteract && current.visibility != TrailVisibility.PRIVATE) {
+            _state.update { it.copy(message = "Only private trails can be saved while sharing is restricted.") }
+            return
+        }
         val replacingPictures = current.photos.isNotEmpty()
         val input = TrailInput(
             name = current.name.trim(),
@@ -311,7 +315,11 @@ class TrailWizardViewModel(
                     }
                 }
                 val prepared = preparer.prepare(sources)
-                val wantsReview = current.requestVerification && current.canRequestReview
+                if (!EhkoCache.activeUser.canInteract && input.visibility != TrailVisibility.PRIVATE) {
+                    _state.update { it.copy(isSaving = false, message = "Only private trails can be saved while sharing is restricted.") }
+                    return@launch
+                }
+                val wantsReview = current.requestVerification && current.canRequestReview && EhkoCache.activeUser.canInteract
                 val id = if (current.editingTrailId != null) {
                     repository.update(current.editingTrailId, input, wantsReview, prepared.takeIf { replacingPictures })
                     current.editingTrailId
@@ -349,7 +357,7 @@ class TrailWizardViewModel(
         const val METERS_PER_MILE = 1609.344
 
         fun initialState(editing: Trail?): TrailWizardUiState {
-            if (editing == null) return TrailWizardUiState()
+            if (editing == null) return TrailWizardUiState(visibility = if (EhkoCache.activeUser.canInteract) TrailVisibility.PUBLIC else TrailVisibility.PRIVATE)
             return TrailWizardUiState(
                 step = WizardStep.FORM,
                 name = editing.name,

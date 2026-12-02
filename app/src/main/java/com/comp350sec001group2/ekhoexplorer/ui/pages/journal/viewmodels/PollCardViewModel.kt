@@ -104,7 +104,7 @@ class PollCardViewModel(
 
     fun onVote(choice: PollChoice) {
         val s = _state.value
-        if (!s.canVote) return
+        if (!s.canVote || !EhkoCache.activeUser.canInteract) return
         local.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
             try {

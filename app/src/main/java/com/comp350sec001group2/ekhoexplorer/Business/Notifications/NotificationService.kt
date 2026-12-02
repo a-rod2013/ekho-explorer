@@ -78,6 +78,9 @@ class NotificationService(private val service: FirestoreService) {
 
     private fun idFor(type: NotificationType, postId: String, commentId: String?, actorId: String): String =
         when (type) {
+            NotificationType.POST_REMOVED,
+            NotificationType.PHOTO_REMOVED ->
+                error("Moderation notifications require a moderation transaction")
             NotificationType.POST_LIKE -> NotificationFields.postLikeId(postId, actorId)
             NotificationType.COMMENT_LIKE ->
                 NotificationFields.commentLikeId(requireNotNull(commentId) { "COMMENT_LIKE needs a commentId" }, actorId)

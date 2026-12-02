@@ -132,6 +132,7 @@ class UserProfileViewModel(
 
         val currentlyFollowing = uiState.isFollowing ?: return
         val newFollowing = !currentlyFollowing
+        if (newFollowing && !EhkoCache.activeUser.canInteract) return
 
         uiState = uiState.copy(
             isUpdatingFollow = true,
@@ -166,6 +167,7 @@ class UserProfileViewModel(
         }
     }
     fun onPostVote(postId: String, vote: Vote) {
+        if (!EhkoCache.activeUser.canInteract) return
         val currentPosts = uiState.posts
         val targetPost = currentPosts.firstOrNull { it.id == postId } ?: return
 

@@ -69,8 +69,8 @@ class FeedViewModel(
             loading.value = false
         }
     }
-    fun onVote(postId: String, tapped: Vote) = launchGuarded { repository.vote(postId, tapped) }
-    fun onAddPost(caption: String, imageUrls: List<String>) = launchGuarded { repository.addPost(caption, imageUrls) }
+    fun onVote(postId: String, tapped: Vote) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.vote(postId, tapped) }
+    fun onAddPost(caption: String, imageUrls: List<String>) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.addPost(caption, imageUrls) }
     fun onDeletePost(postId: String) = launchGuarded { repository.deletePost(postId) }
     fun onHideUser(userId: String) = launchGuarded { relations.hidePostsFrom(userId) }
     fun onBlockUser(userId: String) = launchGuarded { relations.block(userId) }

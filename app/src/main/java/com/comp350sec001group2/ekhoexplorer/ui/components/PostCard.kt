@@ -38,6 +38,7 @@ fun PostCard(
         ) {
             PostMenu(
                 username = post.username,
+                postId = post.id,
                 isOwner = isOwner,
                 onDelete = onDelete,
                 onHideUser = onHideUser,

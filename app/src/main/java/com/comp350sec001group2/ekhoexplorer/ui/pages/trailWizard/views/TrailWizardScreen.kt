@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.Fix
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.LatLngPoint
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailFormError
@@ -210,6 +211,7 @@ private fun TrailForm(
         viewModel.onPhotosPicked(uris)
     }
     val busy = state.isSaving
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(d.lg),
@@ -280,6 +282,14 @@ private fun TrailForm(
             }
         }
 
+        if (!activeUser.canInteract) {
+            Text(
+                "Only private trails can be saved while sharing is restricted.",
+                style = AppStyle.type.caption,
+                color = AppStyle.colors.textSecondary,
+            )
+        }
+
         var menuOpen by remember { mutableStateOf(false) }
         ExposedDropdownMenuBox(expanded = menuOpen, onExpandedChange = { if (!busy) menuOpen = it }) {
             OutlinedTextField(
@@ -294,6 +304,7 @@ private fun TrailForm(
                 TrailVisibility.entries.forEach { option ->
                     DropdownMenuItem(
                         text = { Text(option.label()) },
+                        enabled = activeUser.canInteract || option == TrailVisibility.PRIVATE,
                         onClick = { viewModel.onVisibilityChange(option); menuOpen = false },
                         modifier = Modifier.testTag("visibility-option-${option.name}"),
                     )
@@ -301,7 +312,7 @@ private fun TrailForm(
             }
         }
 
-        if (state.canRequestReview) {
+        if (state.canRequestReview && activeUser.canInteract) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -355,7 +366,7 @@ private fun TrailForm(
             )
         }
 
-        Button(onClick = viewModel::onSave, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("save-trail")) {
+        Button(onClick = viewModel::onSave, enabled = !busy && (activeUser.canInteract || state.visibility == TrailVisibility.PRIVATE), modifier = Modifier.fillMaxWidth().testTag("save-trail")) {
             if (busy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) else Text(if (state.isEdit) "Save changes" else "Save trail")
         }
     }

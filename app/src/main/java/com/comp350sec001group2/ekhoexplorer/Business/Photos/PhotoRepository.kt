@@ -11,6 +11,9 @@ import kotlin.coroutines.cancellation.CancellationException
 fun interface PhotoLoader {
     /** WebP bytes, or null if the post has no such photo. Throws on a failed read. */
     suspend fun load(postId: String, index: Int): ByteArray?
+
+    suspend fun load(postId: String, index: Int, photoCount: Int): ByteArray? =
+        load(postId, index)
 }
 
 object NoPhotoLoader : PhotoLoader {
@@ -42,13 +45,25 @@ class CachedPhotoRepository(
 
     private val locks = ConcurrentHashMap<String, Mutex>()
 
-    override suspend fun load(postId: String, index: Int): ByteArray? {
-        cacheGet(postId, index)?.let { return it }
+    override suspend fun load(postId: String, index: Int): ByteArray? =
+        loadCached(postId, index, index)
 
-        val lock = locks.getOrPut("$postId/$index") { Mutex() }
+    override suspend fun load(postId: String, index: Int, photoCount: Int): ByteArray? =
+        loadCached(postId, index, photoCount * 10 + index)
+
+    private suspend fun loadCached(
+        postId: String,
+        index: Int,
+        cacheIndex: Int
+    ): ByteArray? {
+        cacheGet(postId, cacheIndex)?.let { return it }
+
+        val lock = locks.getOrPut("$postId/$cacheIndex") { Mutex() }
         return lock.withLock {
-            cacheGet(postId, index) ?: run {
-                store.read(postId, index)?.also { cachePut(postId, index, it) }
+            cacheGet(postId, cacheIndex) ?: run {
+                store.read(postId, index)?.also {
+                    cachePut(postId, cacheIndex, it)
+                }
             }
         }
     }

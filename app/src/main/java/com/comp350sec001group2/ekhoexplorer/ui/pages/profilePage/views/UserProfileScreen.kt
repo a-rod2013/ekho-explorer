@@ -50,7 +50,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
@@ -82,6 +84,7 @@ fun UserProfileScreen(
     )
 
     val uiState = viewModel.uiState
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     var selectedPost by remember { mutableStateOf<Post?>(null) }
     var commentsPostId by remember { mutableStateOf<String?>(null) }
 
@@ -93,7 +96,8 @@ fun UserProfileScreen(
             onOpenSpeciesCards = onOpenSpeciesCards,
             modifier = modifier,
             canFollow = viewModel.canFollow,
-            onToggleFollow = viewModel::toggleFollow
+            onToggleFollow = viewModel::toggleFollow,
+            canInteract = activeUser.canInteract
         )
 
         selectedPost?.let { selected ->
@@ -144,6 +148,7 @@ fun UserProfileScreenContent(
     onOpenSpeciesCards: () -> Unit = {},
     canFollow: Boolean = false,
     onToggleFollow: () -> Unit = {},
+    canInteract: Boolean = true,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -317,7 +322,7 @@ fun UserProfileScreenContent(
                         } else {
                             Button(
                                 onClick = onToggleFollow,
-                                enabled = uiState.isFollowing != null &&
+                                enabled = canInteract && uiState.isFollowing != null &&
                                     !uiState.isUpdatingFollow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -417,7 +422,7 @@ private fun UserProfilePostThumbnail(
 
         value = if (post.photoCount > 0) {
             try {
-                val bytes = photoLoader.load(post.id, 0)
+                val bytes = photoLoader.load(post.id, 0, post.photoCount)
                 if (bytes != null) UserProfileThumbnailState.Loaded(bytes) else UserProfileThumbnailState.Unavailable
             } catch (e: CancellationException) {
                 throw e
@@ -448,10 +453,10 @@ private fun UserProfilePostThumbnail(
             }
             photoState is UserProfileThumbnailState.Loaded -> {
                 val bytes = (photoState as UserProfileThumbnailState.Loaded).bytes
-                val request = remember(context, bytes, post.id) {
+                val request = remember(context, bytes, post.id, post.photoCount) {
                     ImageRequest.Builder(context)
                         .data(ByteBuffer.wrap(bytes))
-                        .memoryCacheKey("photo:${post.id}:0")
+                        .memoryCacheKey("photo:${post.id}:0:${post.photoCount}:${bytes.contentHashCode()}")
                         .build()
                 }
                 AsyncImage(
