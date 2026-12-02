@@ -23,6 +23,15 @@ service cloud.firestore {
       ).data.userId == request.auth.uid;
     }
 
+    function adminPostRemoval(postId) {
+      let path = /databases/$(database)/documents/posts/$(postId);
+
+      return isAdmin()
+      && exists(path)
+      && get(path).data.get('type', '') != 'verification'
+      && !existsAfter(path);
+    }
+
     function counterStepOk(newData, oldData, field) {
       return !(field in newData.diff(oldData).affectedKeys())
       || (newData[field] is int
@@ -39,6 +48,49 @@ service cloud.firestore {
         && notificationId[0:prefix.size()] == prefix
         && notificationId[prefix.size():notificationId.size()]
           .matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+      );
+    }
+    function validModerationNotification(d, recipientId) {
+      let path = /databases/$(database)/documents/posts/$(d.postId);
+      let before = get(path).data;
+
+      return d.keys().hasAll([
+        'type', 'actorId', 'actorName',
+        'postId', 'preview', 'read', 'createdAt'
+      ])
+      && d.keys().hasOnly([
+        'type', 'actorId', 'actorName',
+        'postId', 'preview', 'read', 'createdAt'
+      ])
+      && d.type in ['POST_REMOVED', 'PHOTO_REMOVED']
+      && d.actorId == request.auth.uid
+      && d.actorName == 'Administrator'
+      && d.postId is string
+      && d.postId.size() > 0
+      && d.postId.size() <= 128
+      && d.preview is string
+      && d.preview.size() >= 1
+      && d.preview.size() <= 300
+      && d.preview.matches('(?s).*\\S.*')
+      && d.read == false
+      && d.createdAt == request.time
+      && exists(path)
+      && before.userId == recipientId
+      && before.get('type', '') != 'verification'
+      && (
+        (d.type == 'POST_REMOVED'
+        && !existsAfter(path))
+        ||
+        (d.type == 'PHOTO_REMOVED'
+        && existsAfter(path)
+        && before.photoCount is int
+        && before.photoCount >= 1
+        && before.photoCount <= 5
+        && getAfter(path).data.photoCount ==
+        before.photoCount - 1
+        && !existsAfter(
+          /databases/$(database)/documents/posts/$(d.postId)/photos/$(string(before.photoCount - 1))
+        ))
       );
     }
 
@@ -102,6 +154,7 @@ service cloud.firestore {
       allow create: if isUser(userId)
       && validProfile(request.resource.data);
 
+      // Account owner can edit bio, journal privacy, and account privacy.
       allow update: if isUser(userId)
       && request.resource.data.diff(resource.data)
         .affectedKeys().hasOnly(["bio", "journalPrivate", "isPrivate"])
@@ -110,10 +163,10 @@ service cloud.firestore {
       && request.resource.data.bio.size() <= 160))
       && (!("journalPrivate" in request.resource.data.diff(resource.data).affectedKeys())
       || (request.resource.data.journalPrivate is bool
-      && (!("isPrivate" in request.resource.data.diff(resource.data).affectedKeys())
-      || request.resource.data.isPrivate is bool)
       && (request.resource.data.journalPrivate == true
-      || isAccountActive(userId))));
+      || isAccountActive(userId))))
+      && (!("isPrivate" in request.resource.data.diff(resource.data).affectedKeys())
+      || request.resource.data.isPrivate is bool);
 
       // Administrators can suspend general user accounts.
       allow update: if isAdmin()
@@ -318,6 +371,11 @@ service cloud.firestore {
         && isAccountActive(request.auth.uid)
         && validNotification(request.resource.data, notificationId, request.auth.uid);
 
+        allow create: if isAdmin()
+        && validModerationNotification(
+          request.resource.data, userId
+        );
+
         // After creation, only the recipient can change the read flag.
         allow update: if isUser(userId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
@@ -361,6 +419,17 @@ service cloud.firestore {
       && existsAfter(/databases/$(database)/documents/polls/$(postId))
       && getAfter(/databases/$(database)/documents/polls/$(postId)).data.ownerId == request.auth.uid));
 
+      // Allow an author to synchronize existing post visibility with their
+      // account's privacy setting (including a new profile value in a batch).
+      allow update: if signedIn()
+      && resource.data.userId == request.auth.uid
+      && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['isPublic'])
+      && request.resource.data.isPublic is bool
+      && getAfter(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data.get('isPrivate', false) == !request.resource.data.isPublic;
+
       // Voting and commenting change these counters.
       allow update: if signedIn()
       && isAccountActive(request.auth.uid)
@@ -375,8 +444,24 @@ service cloud.firestore {
       && counterStepOk(request.resource.data, resource.data, 'downCount')
       && counterStepOk(request.resource.data, resource.data, 'commentCount');
 
-      allow delete: if signedIn()
-      && resource.data.userId == request.auth.uid;
+      // Administrator photo removal.
+      allow update: if isAdmin()
+      && resource.data.get('type', '') != 'verification'
+      && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['photoCount'])
+      && resource.data.photoCount is int
+      && resource.data.photoCount >= 1
+      && resource.data.photoCount <= 5
+      && request.resource.data.photoCount is int
+      && request.resource.data.photoCount ==
+      resource.data.photoCount - 1
+      && !existsAfter(
+        /databases/$(database)/documents/posts/$(postId)/photos/$(string(resource.data.photoCount - 1))
+      );
+
+      allow delete: if (signedIn()
+      && resource.data.userId == request.auth.uid)
+      || adminPostRemoval(postId);
 
       match /photos/{position} {
         allow read: if signedIn();
@@ -397,9 +482,34 @@ service cloud.firestore {
         && request.resource.data.width is int
         && request.resource.data.height is int;
 
-        allow update: if false;
+        function adminPhotoRemoval() {
+          let path = /databases/$(database)/documents/posts/$(postId);
+          let before = get(path).data;
+          let after = getAfter(path).data;
 
-        allow delete: if isPostAuthor(postId);
+          return isAdmin()
+          && before.get('type', '') != 'verification'
+          && before.photoCount is int
+          && before.photoCount >= 1
+          && before.photoCount <= 5
+          && after.photoCount == before.photoCount - 1;
+        }
+
+        allow update: if adminPhotoRemoval()
+        && position in ['0', '1', '2', '3']
+        && int(position) < getAfter(
+          /databases/$(database)/documents/posts/$(postId)
+        ).data.photoCount
+        && request.resource.data == get(
+          /databases/$(database)/documents/posts/$(postId)/photos/$(string(int(position) + 1))
+        ).data;
+
+        allow delete: if isPostAuthor(postId)
+        || adminPostRemoval(postId)
+        || (adminPhotoRemoval()
+        && position == string(getAfter(
+          /databases/$(database)/documents/posts/$(postId)
+        ).data.photoCount));
       }
 
       match /comments/{commentId} {
@@ -421,11 +531,12 @@ service cloud.firestore {
         && counterStepOk(request.resource.data, resource.data, 'downCount');
 
         // The commenter or the post's author.
-        allow delete: if signedIn()
+        allow delete: if (signedIn()
         && (
           resource.data.userId == request.auth.uid
           || isPostAuthor(postId)
-        );
+        ))
+        || adminPostRemoval(postId);
       }
     }
 
@@ -441,11 +552,12 @@ service cloud.firestore {
       && request.resource.data.value in ['UP', 'DOWN'];
 
       // The voter or the post's author.
-      allow delete: if signedIn()
+      allow delete: if (signedIn()
       && (
         voteId.matches('.*_' + request.auth.uid)
         || isPostAuthor(resource.data.postId)
-      );
+      ))
+      || adminPostRemoval(resource.data.postId);
     }
 
     // commentVotes/{commentId}_{userId}
@@ -459,11 +571,12 @@ service cloud.firestore {
       && voteId.matches('.*_' + request.auth.uid)
       && request.resource.data.value in ['UP', 'DOWN'];
 
-      allow delete: if signedIn()
+      allow delete: if (signedIn()
       && (
         voteId.matches('.*_' + request.auth.uid)
         || isPostAuthor(resource.data.postId)
-      );
+      ))
+      || adminPostRemoval(resource.data.postId);
     }
 
     // Blocked/hidden accounts
@@ -1442,6 +1555,91 @@ service cloud.firestore {
       && validModerationAction(actionId);
 
       allow update, delete: if false;
+    }
+
+    match /contentReports/{reportId} {
+
+      allow read: if isAdmin();
+
+      allow create: if signedIn()
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.keys().hasAll([
+        'postId', 'reporterId', 'authorId',
+        'reason', 'details', 'status', 'createdAt'
+      ])
+      && request.resource.data.keys().hasOnly([
+        'postId', 'reporterId', 'authorId',
+        'reason', 'details', 'status', 'createdAt'
+      ])
+      && request.resource.data.postId is string
+      && request.resource.data.postId.size() > 0
+      && request.resource.data.reporterId == request.auth.uid
+      && reportId == request.resource.data.postId
+      + '_' + request.auth.uid
+      && exists(
+        /databases/$(database)/documents/posts/$(request.resource.data.postId)
+      )
+      && request.resource.data.authorId ==
+      get(
+        /databases/$(database)/documents/posts/$(request.resource.data.postId)
+      ).data.userId
+      && request.resource.data.authorId != request.auth.uid
+      && request.resource.data.reason in [
+        'Inappropriate content',
+        'Harassment or bullying',
+        'Spam or misleading content',
+        'Inaccurate species identification'
+      ]
+      && request.resource.data.details is string
+      && request.resource.data.details.size() <= 300
+      && request.resource.data.status == 'pending'
+      && request.resource.data.createdAt == request.time;
+
+      function validPhotoRemovalResolution() {
+        let path = /databases/$(database)/documents/posts/$(resource.data.postId);
+        let before = get(path).data;
+        let after = getAfter(path).data;
+        let data = request.resource.data;
+
+        return before.get('type', '') != 'verification'
+        && before.photoCount is int
+        && before.photoCount >= 1
+        && before.photoCount <= 5
+        && after.photoCount == before.photoCount - 1
+        && data.removedPhotoIndex is int
+        && data.removedPhotoIndex >= 0
+        && data.removedPhotoIndex < before.photoCount;
+      }
+
+      allow update: if isAdmin()
+      && resource.data.status == 'pending'
+      && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly([
+        'status',
+        'resolvedBy',
+        'resolution',
+        'resolvedAt',
+        'removedPhotoIndex'
+      ])
+      && (
+        (request.resource.data.status == 'dismissed'
+        && !('removedPhotoIndex' in request.resource.data))
+        ||
+        (request.resource.data.status == 'photo_removed'
+        && validPhotoRemovalResolution())
+        ||
+        (request.resource.data.status == 'post_removed'
+        && !('removedPhotoIndex' in request.resource.data)
+        && adminPostRemoval(resource.data.postId))
+      )
+      && request.resource.data.resolvedBy == request.auth.uid
+      && request.resource.data.resolution is string
+      && request.resource.data.resolution.size() >= 1
+      && request.resource.data.resolution.size() <= 300
+      && request.resource.data.resolution.matches('(?s).*\\S.*')
+      && request.resource.data.resolvedAt == request.time;
+
+      allow delete: if false;
     }
 
     // Anything not listed above is closed.
