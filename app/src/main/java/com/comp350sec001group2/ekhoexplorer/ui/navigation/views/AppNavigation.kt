@@ -278,6 +278,7 @@ private fun AppNavHost(
                         onOpenCard = { cardId ->
                             navController.navigate(Screen.JournalCard.route(cardId))
                         },
+
                         onNewObservation = {
                             navController.navigate(Screen.JournalNew.destination) {
                                 launchSingleTop = true
@@ -345,6 +346,9 @@ private fun AppNavHost(
                         },
                         onOpenCard = { cardId ->
                             navController.navigate(Screen.JournalCard.route(cardId))
+                        },
+                        onOpenTrail = { trailId ->
+                            navController.navigate(Screen.TrailDetail.route(trailId))
                         },
                     )
                 }
