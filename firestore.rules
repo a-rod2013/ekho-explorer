@@ -19,6 +19,59 @@ service cloud.firestore {
         ).data.userId == request.auth.uid;
     }
 
+    function counterStepOk(newData, oldData, field) {
+      return !(field in newData.diff(oldData).affectedKeys())
+        || (newData[field] is int
+            && newData[field] >= 0
+            && newData[field] - oldData.get(field, 0) <= 1
+            && newData[field] - oldData.get(field, 0) >= -1);
+    }
+
+    function validVoteNotificationId(notificationId, baseId) {
+      let prefix = baseId + '_event_';
+      return notificationId == baseId
+        || (
+          notificationId.size() == prefix.size() + 36
+          && notificationId[0:prefix.size()] == prefix
+          && notificationId[prefix.size():notificationId.size()]
+              .matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+        );
+    }
+
+    function validNotification(d, notificationId, actorUid) {
+      let commentId = d.get('commentId', '');
+      return d.keys().hasOnly([
+          'type', 'actorId', 'actorName', 'actorAvatarUrl', 'postId', 'commentId', 'preview', 'read', 'createdAt'
+        ])
+        && d.keys().hasAll(['type', 'actorId', 'actorName', 'postId', 'preview', 'read', 'createdAt'])
+        && d.type in [
+          'POST_LIKE', 'POST_DISLIKE', 'COMMENT_LIKE',
+          'COMMENT_DISLIKE', 'POST_COMMENT', 'COMMENT_REPLY'
+        ]
+        && d.actorId == actorUid
+        && d.actorName is string && d.actorName.size() <= 40
+        && d.postId is string && d.postId.size() > 0 && d.postId.size() <= 128
+        && d.preview is string && d.preview.size() <= 80
+        && d.read == false
+        && d.createdAt == request.time
+        && (!('actorAvatarUrl' in d) || d.actorAvatarUrl is string)
+        && commentId is string
+        && (
+          (d.type == 'POST_LIKE'
+            && validVoteNotificationId(notificationId, 'postlike_' + d.postId + '_' + actorUid))
+          || (d.type == 'POST_DISLIKE'
+            && validVoteNotificationId(notificationId, 'postdislike_' + d.postId + '_' + actorUid))
+          || (d.type == 'COMMENT_LIKE' && commentId.size() > 0
+            && validVoteNotificationId(notificationId, 'commentlike_' + commentId + '_' + actorUid))
+          || (d.type == 'COMMENT_DISLIKE' && commentId.size() > 0
+            && validVoteNotificationId(notificationId, 'commentdislike_' + commentId + '_' + actorUid))
+          || (d.type == 'POST_COMMENT' && commentId.size() > 0
+            && notificationId == 'comment_' + commentId)
+          || (d.type == 'COMMENT_REPLY' && commentId.size() > 0
+            && notificationId == 'reply_' + commentId)
+        );
+    }
+
     // Accounts
 
     function validProfile(d) {
@@ -37,17 +90,27 @@ service cloud.firestore {
 
     match /users/{userId} {
       // Anyone signed in can look up one profile, but not list them all.
+      // Only administrators can list all users.
       allow get: if signedIn();
+      allow list: if isAdmin();
 
       allow create: if isUser(userId)
         && validProfile(request.resource.data);
 
       allow update: if isUser(userId)
         && request.resource.data.diff(resource.data)
-            .affectedKeys().hasOnly(["bio"])
-        && request.resource.data.bio is string
-        && request.resource.data.bio.size() <= 160;
+            .affectedKeys().hasOnly(["bio", "journalPrivate"])
+        && (!("bio" in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.bio is string
+                && request.resource.data.bio.size() <= 160))
+        && (!("journalPrivate" in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.journalPrivate is bool
+        && (request.resource.data.journalPrivate == true
+            || isAccountActive(userId))));
 
+      // Administrators can suspend general user accounts.
+      allow update: if isAdmin()
+        && validAccountSuspension(userId);
       allow delete: if false;
 
       // Profile Avatars
@@ -80,21 +143,196 @@ service cloud.firestore {
             && request.resource.data.height > 0
             && request.resource.data.height <= 2048;
 
-            allow delete: if false;
+        allow delete: if false;
+      }
+
+      // Species journal: restrict visitor access during suspension.
+      function journalVisibleTo() {
+        return isUser(userId)
+          || isAdmin()
+          || (signedIn()
+              && isAccountActive(userId)
+              && usersDoc(userId).get('journalPrivate', false) != true);
+      }
+
+      function validCardId(d, cardId) {
+        return (d.taxonId is int && cardId == string(d.taxonId))
+          || (d.taxonId == null && d.category is string && cardId == 'unknown_' + d.category.lower());
+      }
+
+      match /journalCards/{cardId} {
+        allow get, list: if journalVisibleTo();
+
+        allow create: if isUser(userId)
+          && validCardId(request.resource.data, cardId)
+          && request.resource.data.keys().hasOnly([
+            'taxonId', 'commonName', 'scientificName', 'category', 'description', 'descriptionSource',
+            'referencePhotoUrl', 'referencePhotoAttribution', 'observationCount', 'firstObservedAt',
+            'lastObservedAt', 'pinned', 'verified', 'verificationStatus', 'cardPhotoCount',
+            'cardPhotoNext', 'createdAt', 'updatedAt'
+          ])
+          && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
+          && request.resource.data.commonName is string && request.resource.data.commonName.size() <= 100
+          && request.resource.data.scientificName is string && request.resource.data.scientificName.size() <= 120
+          && request.resource.data.description is string && request.resource.data.description.size() <= 3000
+          && request.resource.data.observationCount == 1
+          && request.resource.data.pinned == false
+          && request.resource.data.verified == false
+          && request.resource.data.verificationStatus == 'none'
+          && request.resource.data.cardPhotoCount is int
+          && request.resource.data.cardPhotoCount >= 0 && request.resource.data.cardPhotoCount <= 5;
+
+        allow update: if isUser(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'observationCount', 'firstObservedAt', 'lastObservedAt', 'pinned',
+            'cardPhotoCount', 'cardPhotoNext', 'updatedAt'
+          ])
+          && request.resource.data.observationCount is int && request.resource.data.observationCount >= 1
+          && request.resource.data.cardPhotoCount is int
+          && request.resource.data.cardPhotoCount >= 0 && request.resource.data.cardPhotoCount <= 5;
+
+        allow update: if isUser(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'verificationStatus', 'verificationPollId', 'updatedAt'
+          ])
+          && resource.data.taxonId != null
+          && resource.data.verified == false
+          && request.resource.data.verificationStatus == 'polling'
+          && resource.data.verificationStatus in ['none', 'failed', 'inconclusive']
+          && (resource.data.verificationStatus == 'none'
+              || resource.data.get('verificationClosedAt', null) == null
+              || request.time >= resource.data.verificationClosedAt + duration.value(7, 'd'))
+          && request.resource.data.verificationPollId is string
+          && existsAfter(pollDoc(request.resource.data.verificationPollId))
+          && getAfter(pollDoc(request.resource.data.verificationPollId)).data.ownerId == userId
+          && getAfter(pollDoc(request.resource.data.verificationPollId)).data.cardId == cardId
+          && getAfter(pollDoc(request.resource.data.verificationPollId)).data.status == 'open';
+
+        allow update: if (isUser(userId) || isAdmin())
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'verified', 'verificationStatus', 'verificationClosedAt', 'updatedAt'
+          ])
+          && resource.data.verificationStatus == 'polling'
+          && get(pollDoc(resource.data.verificationPollId)).data.status == 'open'
+          && getAfter(pollDoc(resource.data.verificationPollId)).data.status in ['passed', 'failed', 'inconclusive']
+          && getAfter(pollDoc(resource.data.verificationPollId)).data.cardId == cardId
+          && getAfter(pollDoc(resource.data.verificationPollId)).data.ownerId == userId
+          && request.resource.data.verificationStatus ==
+               (getAfter(pollDoc(resource.data.verificationPollId)).data.status == 'passed'
+                 ? 'verified'
+                 : getAfter(pollDoc(resource.data.verificationPollId)).data.status)
+          && request.resource.data.verified ==
+               (getAfter(pollDoc(resource.data.verificationPollId)).data.status == 'passed')
+          && request.resource.data.verificationClosedAt == request.time;
+
+        allow update: if isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'verified', 'verificationStatus', 'verificationClosedAt', 'updatedAt'
+          ])
+          && request.resource.data.verified == false
+          && request.resource.data.verificationStatus == 'none';
+
+        allow delete: if isUser(userId);
+
+        match /cardPhotos/{slot} {
+          allow get, list: if journalVisibleTo();
+
+          allow create, update: if isUser(userId)
+            && isAccountActive(userId)
+            && slot in ['0', '1', '2', '3', '4']
+            && request.resource.data.keys().hasOnly(['data', 'width', 'height', 'addedAt', 'observationId'])
+            && request.resource.data.data is bytes
+            && request.resource.data.data.size() <= 100000
+            && request.resource.data.width is int
+            && request.resource.data.height is int;
+
+          allow delete: if isUser(userId);
+        }
+
+        match /notes/{noteId} {
+          allow read, delete: if isUser(userId);
+
+          allow create, update: if isUser(userId)
+            && request.resource.data.keys().hasOnly(['text', 'createdAt', 'updatedAt'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() >= 1
+            && request.resource.data.text.size() <= 500;
+        }
+      }
+
+      // Owner only.
+      match /journalObservations/{obsId} {
+        allow read, delete: if isUser(userId);
+
+        allow create: if isUser(userId)
+          && request.resource.data.keys().hasOnly([
+            'cardId', 'observedAt', 'visibility', 'photoCount', 'latitude', 'longitude', 'hasPin', 'createdAt'
+          ])
+          && request.resource.data.visibility in ['PUBLIC', 'PRIVATE']
+          && (request.resource.data.visibility == 'PRIVATE'
+              || isAccountActive(userId))
+          && request.resource.data.photoCount is int
+          && request.resource.data.photoCount >= 1 && request.resource.data.photoCount <= 3
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/journalCards/$(request.resource.data.cardId));
+
+        allow update: if isUser(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cardId'])
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/journalCards/$(request.resource.data.cardId));
+
+        match /photos/{position} {
+          allow read, delete: if isUser(userId);
+
+          allow create, update: if isUser(userId)
+            && position in ['0', '1', '2']
+            && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+            && request.resource.data.data is bytes
+            && request.resource.data.data.size() <= 100000
+            && request.resource.data.width is int
+            && request.resource.data.height is int;
+        }
       }
 
       // Notifications
       match /notifications/{notificationId} {
-        allow read: if isUser(userId);
+        allow list: if isUser(userId);
 
-        allow create: if signedIn()
-          && request.resource.data.actorId == request.auth.uid;
-
-        allow update, delete: if isUser(userId)
+        // The sender can check one notification they authored during a transaction.
+        allow get: if isUser(userId)
           || (
             signedIn()
-            && resource.data.actorId == request.auth.uid
+            && (resource == null || resource.data.actorId == request.auth.uid)
           );
+
+        allow create: if signedIn()
+          && validNotification(request.resource.data, notificationId, request.auth.uid);
+
+        // After creation, only the recipient can change the read flag.
+        allow update: if isUser(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+
+        allow delete: if isUser(userId)
+          || (signedIn() && (resource == null || resource.data.actorId == request.auth.uid));
+      }
+
+      // A permanent receipt for each notification event sent or retracted by this user.
+      match /notificationEvents/{eventKey} {
+        allow read: if isUser(userId);
+
+        allow create: if isUser(userId)
+          && request.resource.data.keys().hasAll([
+            'recipientId', 'notificationId', 'createdAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'recipientId', 'notificationId', 'createdAt'
+          ])
+          && request.resource.data.recipientId is string
+          && request.resource.data.recipientId.size() > 0
+          && request.resource.data.notificationId is string
+          && request.resource.data.notificationId.size() > 0
+          && request.resource.data.createdAt == request.time;
+
+        allow update, delete: if false;
       }
     }
 
@@ -104,7 +342,11 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create: if signedIn()
-        && request.resource.data.userId == request.auth.uid;
+        && request.resource.data.userId == request.auth.uid
+        && (request.resource.data.get('type', '') != 'verification'
+            || (request.resource.data.get('pollId', '') == postId
+                && existsAfter(/databases/$(database)/documents/polls/$(postId))
+                && getAfter(/databases/$(database)/documents/polls/$(postId)).data.ownerId == request.auth.uid));
 
       // Voting and commenting change these counters.
       allow update: if signedIn()
@@ -114,7 +356,10 @@ service cloud.firestore {
             'upCount',
             'downCount',
             'commentCount'
-          ]);
+          ])
+        && counterStepOk(request.resource.data, resource.data, 'upCount')
+        && counterStepOk(request.resource.data, resource.data, 'downCount')
+        && counterStepOk(request.resource.data, resource.data, 'commentCount');
 
       allow delete: if signedIn()
         && resource.data.userId == request.auth.uid;
@@ -154,7 +399,9 @@ service cloud.firestore {
             .hasOnly([
               'upCount',
               'downCount'
-            ]);
+            ])
+          && counterStepOk(request.resource.data, resource.data, 'upCount')
+          && counterStepOk(request.resource.data, resource.data, 'downCount');
 
         // The commenter or the post's author.
         allow delete: if signedIn()
@@ -164,137 +411,6 @@ service cloud.firestore {
           );
       }
     }
-
-    // Observations
-
-        match /observations/{observationId} {
-
-          // Owners can always read their own observations.
-          // Other signed-in users can read public observations.
-          allow read: if signedIn()
-            && (
-              resource.data.userId == request.auth.uid
-              || resource.data.visibility == 'PUBLIC'
-            );
-
-          // Only the owner can create an observation.
-          allow create: if signedIn()
-            && request.resource.data.keys().hasAll([
-              'userId',
-              'commonName',
-              'scientificName',
-              'category',
-              'description',
-              'latitude',
-              'longitude',
-              'photoCount',
-              'visibility',
-              'createdAt'
-            ])
-            && request.resource.data.keys().hasOnly([
-              'userId',
-              'commonName',
-              'scientificName',
-              'category',
-              'description',
-              'latitude',
-              'longitude',
-              'photoCount',
-              'visibility',
-              'createdAt'
-            ])
-            && request.resource.data.userId == request.auth.uid
-            && request.resource.data.commonName is string
-            && request.resource.data.commonName.size() <= 100
-            && request.resource.data.scientificName is string
-            && request.resource.data.scientificName.size() <= 150
-            && request.resource.data.category in [
-              'PLANT',
-              'ANIMAL',
-              'INSECT',
-              'FUNGI'
-            ]
-            && request.resource.data.description is string
-            && request.resource.data.description.size() <= 2000
-            && request.resource.data.latitude is number
-            && request.resource.data.latitude >= -90
-            && request.resource.data.latitude <= 90
-            && request.resource.data.longitude is number
-            && request.resource.data.longitude >= -180
-            && request.resource.data.longitude <= 180
-            && request.resource.data.photoCount is int
-            && request.resource.data.photoCount >= 1
-            && request.resource.data.photoCount <= 5
-            && request.resource.data.visibility in ['PRIVATE', 'PUBLIC']
-            && request.resource.data.createdAt == request.time;
-
-         // Owners can edit observation details and visibility.
-         allow update: if signedIn()
-           && resource.data.userId == request.auth.uid
-           && request.resource.data.userId == resource.data.userId
-           && request.resource.data.diff(resource.data)
-               .affectedKeys().hasOnly([
-                 'commonName',
-                 'scientificName',
-                 'category',
-                 'description',
-                 'visibility'
-               ])
-           && request.resource.data.commonName is string
-           && request.resource.data.scientificName is string
-           && request.resource.data.category in [
-             'PLANT',
-             'ANIMAL',
-             'INSECT',
-             'FUNGI'
-           ]
-           && request.resource.data.description is string
-           && request.resource.data.visibility in ['PRIVATE', 'PUBLIC'];
-
-          // Observation photos
-          match /photos/{position} {
-
-            // Photos follow the visibility of their observation.
-            allow read: if signedIn()
-              && (
-                get(
-                  /databases/$(database)/documents/observations/$(observationId)
-                ).data.userId == request.auth.uid
-                || get(
-                  /databases/$(database)/documents/observations/$(observationId)
-                ).data.visibility == 'PUBLIC'
-              );
-
-            allow create: if signedIn()
-              && position in ['0', '1', '2', '3', '4']
-              && getAfter(
-                /databases/$(database)/documents/observations/$(observationId)
-              ).data.userId == request.auth.uid
-              && request.resource.data.keys().hasAll([
-                'data',
-                'width',
-                'height'
-              ])
-              && request.resource.data.keys().hasOnly([
-                'data',
-                'width',
-                'height'
-              ])
-              && request.resource.data.data is bytes
-              && request.resource.data.data.size() > 0
-              && request.resource.data.data.size() <= 100000
-              && request.resource.data.width is int
-              && request.resource.data.width > 0
-              && request.resource.data.width <= 2048
-              && request.resource.data.height is int
-              && request.resource.data.height > 0
-              && request.resource.data.height <= 2048;
-
-            // Photo replacement and deletion are disabled for now.
-            allow update, delete: if false;
-          }
-        }
-
 
     // votes/{postId}_{userId}
 
@@ -344,98 +460,623 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid;
     }
 
-    // Private journal text and metadata
+    // Trails
 
-    match /users/{userId}/journalEntries/{entryId} {
-      function isOwner() {
-        return request.auth != null
-          && request.auth.uid == userId;
-      }
+    function usersDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
 
-      function validEntry() {
-        let data = request.resource.data;
-        let fields = [
-          'id',
-          'ownerId',
-          'title',
-          'notes',
-          'createdAtMillis',
-          'updatedAtMillis',
-          'revision',
-          'deletedAtMillis',
-          'syncedAt'
-        ];
+    function isAccountActive(uid) {
+      let profile = usersDoc(uid);
+      return profile.get('accountStatus', 'active') == 'active'
+        || (
+          profile.get('accountStatus', 'active') == 'suspended'
+          && profile.get('suspendedUntil', null) is timestamp
+          && profile.suspendedUntil <= request.time
+        );
+    }
 
-        return data.keys().hasAll(fields)
-          && data.keys().hasOnly(fields)
-          && data.id == entryId
-          && data.ownerId == userId
-          && data.title is string
-          && data.notes is string
-          && data.createdAtMillis is int
-          && data.createdAtMillis >= 0
-          && data.updatedAtMillis is int
-          && data.updatedAtMillis >= data.createdAtMillis
-          && data.revision is int
-          && data.revision >= 1
+    function pollDoc(pollId) {
+      return /databases/$(database)/documents/polls/$(pollId);
+    }
+
+    // Set by hand in the database for now: permission == 'admin'.
+    function isAdmin() {
+      return signedIn() && usersDoc(request.auth.uid).get('permission', 'user') == 'admin';
+    }
+
+    // "Friends" means the viewer follows the owner.
+    function follows(ownerId) {
+      return signedIn() && ownerId in usersDoc(request.auth.uid).get('following', []);
+    }
+
+    function canReadTrailData(d) {
+      return signedIn() && (
+        d.visibility == 'public'
+        || d.ownerId == request.auth.uid
+        || isAdmin()
+        || (d.visibility == 'friends' && follows(d.ownerId))
+      );
+    }
+
+    function trailData(trailId) {
+      return get(/databases/$(database)/documents/trails/$(trailId)).data;
+    }
+
+    function trailDataAfter(trailId) {
+      return getAfter(/databases/$(database)/documents/trails/$(trailId)).data;
+    }
+
+    function canManageTrail(trailId) {
+      return signedIn() && (trailData(trailId).ownerId == request.auth.uid || isAdmin());
+    }
+
+    function canManageTrailAfter(trailId) {
+      return signedIn() && (trailDataAfter(trailId).ownerId == request.auth.uid || isAdmin());
+    }
+
+    function validTrailText(d) {
+      return d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && d.description is string && d.description.size() <= 1000
+        && d.location is string && d.location.size() <= 80;
+    }
+
+    function validTrailNumbers(d) {
+      return d.lengthMeters is number && d.lengthMeters > 0
+        && d.difficulty is int && d.difficulty >= 1 && d.difficulty <= 5
+        && d.photoCount is int && d.photoCount >= 0 && d.photoCount <= 5;
+    }
+
+    // Only a public, unverified trail can have a verification request pending,
+    // and only a public trail can be verified.
+    function validTrailState(d) {
+      return d.visibility in ['public', 'friends', 'private']
+        && d.status in ['unverified', 'verified']
+        && d.verificationRequested is bool
+        && (d.status != 'verified' || d.visibility == 'public')
+        && (d.verificationRequested == false
+            || (d.visibility == 'public' && d.status == 'unverified'));
+    }
+
+    match /trails/{trailId} {
+      allow get, list: if canReadTrailData(resource.data);
+
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'ownerId', 'ownerName', 'name', 'description', 'location', 'lengthMeters',
+          'difficulty', 'visibility', 'status', 'verificationRequested', 'path',
+          'startLat', 'startLng', 'photoCount', 'galleryPhotos', 'ratingSum',
+          'ratingCount', 'createdAt', 'updatedAt'
+        ])
+        && validTrailText(request.resource.data)
+        && validTrailNumbers(request.resource.data)
+        && validTrailState(request.resource.data)
+        && request.resource.data.status == 'unverified'
+        && request.resource.data.galleryPhotos == []
+        && request.resource.data.ratingSum == 0
+        && request.resource.data.ratingCount == 0;
+
+      allow update: if signedIn() && canReadTrailData(resource.data) && (
+        // Reviews only touch the two rating counters.
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['ratingSum', 'ratingCount'])
+        ||
+        // The owner or an admin edits the trail.
+        (
+          (resource.data.ownerId == request.auth.uid || isAdmin())
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && validTrailText(request.resource.data)
+          && validTrailNumbers(request.resource.data)
+          && validTrailState(request.resource.data)
           && (
-            data.deletedAtMillis == null
+            isAdmin()
             || (
-              data.deletedAtMillis is int
-              && data.deletedAtMillis >= 0
-              && data.title == ''
-              && data.notes == ''
+              // A non-admin can never verify. Verification is lost on any content change.
+              (request.resource.data.status != 'verified'
+                || (resource.data.status == 'verified'
+                    && !request.resource.data.diff(resource.data).affectedKeys()
+                        .hasAny(['name', 'description', 'location', 'lengthMeters',
+                                 'difficulty', 'visibility', 'path', 'startLat',
+                                 'startLng', 'photoCount'])))
             )
           )
-          && data.syncedAt == request.time;
+        )
+      );
+
+      allow delete: if signedIn()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      // The owner's pictures: photos/0 to photos/4.
+      match /photos/{position} {
+        allow read: if canReadTrailData(trailData(trailId));
+
+        // update replaces a picture when the author edits the trail's pictures.
+        allow create, update: if canManageTrailAfter(trailId)
+          && position in ['0', '1', '2', '3', '4']
+          && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 100000
+          && request.resource.data.width is int
+          && request.resource.data.height is int;
+
+        allow delete: if canManageTrail(trailId);
       }
 
-      allow read: if isOwner();
+      // One review per person: reviews/{userId}. The document id is the reviewer's id, so a second
+      // review by the same person is an edit of the first.
+      match /reviews/{reviewId} {
+        function validReviewText(d) {
+          return d.caption is string
+            && d.caption.size() <= 500
+            && d.rating is int
+            && d.rating >= 1
+            && d.rating <= 5
+            && d.photoCount is int
+            && d.photoCount >= 0
+            && d.photoCount <= 3;
+        }
 
-      allow create: if isOwner()
-        && validEntry();
+        allow read: if canReadTrailData(trailData(trailId));
 
-      allow update: if isOwner()
-        && validEntry()
-        && request.resource.data.createdAtMillis
-          == resource.data.createdAtMillis
-        && request.resource.data.revision > resource.data.revision
-        && resource.data.deletedAtMillis == null;
+        allow create: if signedIn()
+          && reviewId == request.auth.uid
+          && canReadTrailData(trailData(trailId))
+          && request.resource.data.keys().hasAll(
+            ['userId', 'userName', 'caption', 'rating', 'photoCount', 'heartCount', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(
+            ['userId', 'userName', 'caption', 'rating', 'photoCount', 'heartCount', 'createdAt', 'updatedAt'])
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.userName is string
+          && validReviewText(request.resource.data)
+          && request.resource.data.heartCount == 0
+          && request.resource.data.createdAt is timestamp
+          && request.resource.data.updatedAt is timestamp;
 
-      // Deletion is represented by a revisioned tombstone.
+        allow update: if signedIn()
+          && canReadTrailData(trailData(trailId))
+          && (
+            // A heart only moves the heart counter.
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['heartCount'])
+            ||
+            // The reviewer edits their own review.
+            (
+              reviewId == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['caption', 'rating', 'photoCount', 'updatedAt'])
+              && validReviewText(request.resource.data)
+            )
+          );
+
+        // The reviewer, the trail's owner and admins.
+        allow delete: if signedIn()
+          && (reviewId == request.auth.uid || canManageTrail(trailId));
+
+        match /photos/{position} {
+          allow read: if canReadTrailData(trailData(trailId));
+
+          // update replaces a picture when the reviewer edits their pictures.
+          allow create, update: if signedIn()
+            && reviewId == request.auth.uid
+            && position in ['0', '1', '2']
+            && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+            && request.resource.data.data is bytes
+            && request.resource.data.data.size() <= 100000
+            && request.resource.data.width is int
+            && request.resource.data.height is int;
+
+          allow delete: if signedIn()
+            && (reviewId == request.auth.uid || canManageTrail(trailId));
+        }
+      }
+
+      // One heart per person per review: reviewHearts/{reviewId}_{userId}.
+      match /reviewHearts/{heartId} {
+        allow read: if canReadTrailData(trailData(trailId));
+
+        allow create: if signedIn()
+          && canReadTrailData(trailData(trailId))
+          && request.resource.data.keys().hasOnly(['reviewId', 'userId'])
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.reviewId is string
+          && heartId == request.resource.data.reviewId + '_' + request.auth.uid;
+
+        allow update: if false;
+
+        // The one who hearted, the review's author (clearing a deleted review), the trail's owner and admins.
+        allow delete: if signedIn()
+          && (
+            heartId.matches('.*_' + request.auth.uid)
+            || heartId.matches(request.auth.uid + '_.*')
+            || canManageTrail(trailId)
+          );
+      }
+    }
+
+    // Support requests
+
+    function validSupportRequest(d, uid) {
+      return d.keys().hasOnly([
+          'userId', 'type', 'currentUsername', 'requestedUsername', 'reason', 'status', 'createdAt'
+        ])
+        && d.keys().hasAll([
+          'userId', 'type', 'currentUsername', 'requestedUsername', 'reason', 'status', 'createdAt'
+        ])
+        && d.userId == uid
+        && d.type == 'usernameChange'
+        && d.status == 'pending'
+        && d.currentUsername == usersDoc(uid).username
+        && d.requestedUsername is string
+        && d.requestedUsername.size() >= 3
+        && d.requestedUsername.size() <= 20
+        && d.requestedUsername.matches('[A-Za-z0-9_.]+')
+        && d.requestedUsername.lower() != d.currentUsername.lower()
+        && d.reason is string
+        && d.reason.size() <= 300
+        && d.createdAt == request.time;
+    }
+
+    match /supportRequests/{requestId} {
+      allow get: if signedIn()
+        && (requestId == request.auth.uid + '_usernameChange' || isAdmin());
+
+      // Listing is for admins; a person reads their own request by its id.
+      allow list: if isAdmin();
+
+      allow create: if signedIn()
+        && requestId == request.auth.uid + '_usernameChange'
+        && validSupportRequest(request.resource.data, request.auth.uid);
+
+      allow update: if signedIn() && (
+        // The owner asks again after a decision.
+        (
+          requestId == request.auth.uid + '_usernameChange'
+          && resource.data.status in ['approved', 'rejected']
+          && validSupportRequest(request.resource.data, request.auth.uid)
+        )
+        ||
+        // An admin decides.
+        (
+          isAdmin()
+          && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'resolvedBy', 'resolvedAt', 'adminNote'])
+          && request.resource.data.status in ['approved', 'rejected']
+          && request.resource.data.resolvedBy == request.auth.uid
+          && request.resource.data.resolvedAt == request.time
+          && (!('adminNote' in request.resource.data)
+              || (request.resource.data.adminNote is string && request.resource.data.adminNote.size() <= 300))
+        )
+      );
+
       allow delete: if false;
     }
 
+    // Verification polls.
+    match /polls/{pollId} {
+      allow get, list: if signedIn();
+
+      allow create: if signedIn()
+        && isAccountActive(request.auth.uid)
+        && request.resource.data.keys().hasOnly([
+          'ownerId', 'cardId', 'taxonId', 'commonName', 'scientificName', 'category', 'photoCount',
+          'startsAt', 'endsAt', 'yesCount', 'noCount', 'status'
+        ])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.taxonId is int
+        && request.resource.data.cardId == string(request.resource.data.taxonId)
+        && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
+        && request.resource.data.commonName is string && request.resource.data.commonName.size() <= 100
+        && request.resource.data.scientificName is string && request.resource.data.scientificName.size() <= 120
+        && request.resource.data.photoCount is int
+        && request.resource.data.photoCount >= 1 && request.resource.data.photoCount <= 3
+        && request.resource.data.startsAt == request.time
+        && request.resource.data.endsAt >= request.time + duration.value(24, 'h') - duration.value(5, 'm')
+        && request.resource.data.endsAt <= request.time + duration.value(24, 'h') + duration.value(5, 'm')
+        && request.resource.data.yesCount == 0
+        && request.resource.data.noCount == 0
+        && request.resource.data.status == 'open'
+        && existsAfter(/databases/$(database)/documents/polls/$(pollId)/photos/$(string(request.resource.data.photoCount - 1)))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalCards/$(request.resource.data.cardId)).data.verificationPollId == pollId
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalCards/$(request.resource.data.cardId)).data.verificationStatus == 'polling';
+
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['yesCount', 'noCount'])
+        && resource.data.status == 'open'
+        && request.time < resource.data.endsAt
+        && resource.data.ownerId != request.auth.uid
+        && !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+        && ((request.resource.data.yesCount == resource.data.yesCount + 1
+             && request.resource.data.noCount == resource.data.noCount
+             && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.vote == 'YES')
+            || (request.resource.data.noCount == resource.data.noCount + 1
+                && request.resource.data.yesCount == resource.data.yesCount
+                && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.vote == 'NO'));
+
+      allow update: if (resource.data.ownerId == request.auth.uid || isAdmin())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
+        && resource.data.status == 'open'
+        && request.time >= resource.data.endsAt
+        && request.resource.data.closedAt == request.time
+        && request.resource.data.status ==
+             (resource.data.yesCount + resource.data.noCount < 5
+               ? 'inconclusive'
+               : (resource.data.yesCount * 3 >= (resource.data.yesCount + resource.data.noCount) * 2 ? 'passed' : 'failed'));
+
+      allow update: if resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.closedAt == request.time;
+
+      allow delete: if false;
+
+      match /photos/{n} {
+        allow get, list: if signedIn();
+
+        allow create: if signedIn()
+          && n in ['0', '1', '2']
+          && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.ownerId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 100000
+          && request.resource.data.width is int
+          && request.resource.data.height is int;
+
+        allow update: if false;
+
+        allow delete: if signedIn()
+          && (get(/databases/$(database)/documents/polls/$(pollId)).data.ownerId == request.auth.uid || isAdmin());
+      }
+
+      match /votes/{voterId} {
+        allow get: if signedIn() && (voterId == request.auth.uid || isAdmin());
+        allow list: if isAdmin();
+
+        allow create: if signedIn()
+          && voterId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['vote', 'votedAt'])
+          && request.resource.data.vote in ['YES', 'NO']
+          && request.resource.data.votedAt == request.time
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'open'
+          && request.time < get(/databases/$(database)/documents/polls/$(pollId)).data.endsAt
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.ownerId != request.auth.uid
+          && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.yesCount
+               + getAfter(/databases/$(database)/documents/polls/$(pollId)).data.noCount
+             == get(/databases/$(database)/documents/polls/$(pollId)).data.yesCount
+               + get(/databases/$(database)/documents/polls/$(pollId)).data.noCount + 1;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Map pins.
+    match /pins/{pinId} {
+      allow get, list: if signedIn()
+        && (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'ownerId', 'cardId', 'taxonId', 'commonName', 'category', 'latitude', 'longitude',
+          'visibility', 'createdAt', 'expiresAt', 'geohash'
+        ])
+        && request.resource.data.visibility in ['PUBLIC', 'PRIVATE']
+        && (request.resource.data.visibility == 'PRIVATE'
+            || isAccountActive(request.auth.uid))
+        && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180
+        && request.resource.data.geohash is string && request.resource.data.geohash.size() == 5
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(31, 'd')
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalObservations/$(pinId));
+
+      allow update: if signedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['cardId', 'taxonId', 'commonName', 'category'])
+        && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI'];
+
+      allow delete: if signedIn() && (resource == null || resource.data.ownerId == request.auth.uid);
+
+      match /photo/{n} {
+        allow get: if signedIn()
+          && n == '0'
+          && (get(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
+              || get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid);
+
+        allow create, update: if signedIn()
+          && isAccountActive(request.auth.uid)
+          && n == '0'
+          && getAfter(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
+          && request.resource.data.keys().hasOnly(['data', 'width', 'height', 'expiresAt'])
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 100000
+          && request.resource.data.width is int
+          && request.resource.data.height is int
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.expiresAt <= request.time + duration.value(31, 'd');
+
+        allow delete: if signedIn()
+          && (!exists(/databases/$(database)/documents/pins/$(pinId))
+              || get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid);
+      }
+    }
+
+    // Games
+
+    function gamificationWalletPath(userId) {
+      return /databases/$(database)/documents/gamification/$(userId);
+    }
+
+    function gamificationClaimPath(userId, observationId) {
+      return /databases/$(database)/documents/gamification/$(userId)/journalClaims/$(observationId);
+    }
+
+    function gamificationObservationPath(userId, observationId) {
+      return /databases/$(database)/documents/users/$(userId)/journalObservations/$(observationId);
+    }
+
+    function gamificationSpinPath(userId, spinId) {
+      return /databases/$(database)/documents/gamification/$(userId)/slotSpins/$(spinId);
+    }
+
+    function gamificationPreviousBalance(userId) {
+      let wallet = gamificationWalletPath(userId);
+      return exists(wallet) ? get(wallet).data.balance : 0;
+    }
+
+    function gamificationPreviousSpinId(userId) {
+      let wallet = gamificationWalletPath(userId);
+      return exists(wallet) ? get(wallet).data.get('lastSpinId', '') : '';
+    }
+
+    function gamificationValidWallet(userId) {
+      let data = request.resource.data;
+      let claim = gamificationClaimPath(userId, data.lastObservationId);
+      return data.keys().hasAll(['balance', 'lastObservationId', 'updatedAt'])
+          && data.keys().hasOnly(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
+          && data.balance is int && data.balance >= 0
+          && data.lastObservationId is string && data.lastObservationId.size() > 0
+          && !data.lastObservationId.matches('.*[/].*')
+          && data.get('lastSpinId', '') == gamificationPreviousSpinId(userId)
+          && data.updatedAt == request.time
+          && data.balance == gamificationPreviousBalance(userId) + 4
+          && !exists(claim)
+          && getAfter(claim).data.tokens == 4
+          && getAfter(claim).data.claimedAt == request.time
+          && exists(gamificationObservationPath(userId, data.lastObservationId));
+    }
+
+    function gamificationValidClaim(userId, observationId) {
+      let data = request.resource.data;
+      let wallet = getAfter(gamificationWalletPath(userId)).data;
+      return data.keys().hasAll(['tokens', 'claimedAt'])
+          && data.keys().hasOnly(['tokens', 'claimedAt'])
+          && data.tokens is int && data.tokens == 4
+          && data.claimedAt == request.time
+          && exists(gamificationObservationPath(userId, observationId))
+          && wallet.lastObservationId == observationId
+          && wallet.balance == gamificationPreviousBalance(userId) + 4
+          && wallet.updatedAt == request.time;
+    }
+
+    function slotSymbol(id) {
+      return id is int && id >= 0 && id < 8;
+    }
+
+    function slotLine(board, a, b, c) {
+      return board[a] == board[b] && board[b] == board[c] ? 1 : 0;
+    }
+
+    function slotHorizontalCount(board) {
+      return slotLine(board, 0, 1, 2) + slotLine(board, 3, 4, 5)
+          + slotLine(board, 6, 7, 8) + slotLine(board, 9, 10, 11);
+    }
+
+    function slotDiagonalCount(board) {
+      return slotLine(board, 0, 4, 8) + slotLine(board, 3, 7, 11)
+          + slotLine(board, 6, 4, 2) + slotLine(board, 9, 7, 5);
+    }
+
+    function slotValidReceipt(data) {
+      let board = data.board;
+      let horizontal = slotHorizontalCount(board);
+      let diagonal = slotDiagonalCount(board);
+      return data.keys().hasAll(['bet', 'payout', 'board', 'createdAt'])
+          && data.keys().hasOnly(['bet', 'payout', 'board', 'createdAt'])
+          && data.bet is int && data.bet > 0 && data.bet <= 3074457345618258602
+          && data.payout is int && data.payout >= 0
+          && data.createdAt == request.time
+          && board is list && board.size() == 12
+          && slotSymbol(board[0]) && slotSymbol(board[1]) && slotSymbol(board[2])
+          && slotSymbol(board[3]) && slotSymbol(board[4]) && slotSymbol(board[5])
+          && slotSymbol(board[6]) && slotSymbol(board[7]) && slotSymbol(board[8])
+          && slotSymbol(board[9]) && slotSymbol(board[10]) && slotSymbol(board[11])
+          && horizontal + diagonal <= 1
+          && data.payout == data.bet * (horizontal * 2 + diagonal * 3);
+    }
+
+    function gamificationValidSpinWallet(userId) {
+      let data = request.resource.data;
+      let receipt = gamificationSpinPath(userId, data.lastSpinId);
+      let spin = getAfter(receipt).data;
+      return data.keys().hasAll(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
+          && data.keys().hasOnly(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
+          && data.diff(resource.data).affectedKeys().hasOnly(['balance', 'lastSpinId', 'updatedAt'])
+          && data.lastSpinId is string && data.lastSpinId.matches('[A-Za-z0-9-]{1,100}')
+          && !exists(receipt) && slotValidReceipt(spin)
+          && resource.data.balance is int && resource.data.balance >= spin.bet
+          && resource.data.balance - spin.bet <= 9223372036854775807 - spin.payout
+          && data.balance is int && data.balance >= 0
+          && data.balance == resource.data.balance - spin.bet + spin.payout
+          && data.updatedAt == request.time;
+    }
+
+    function gamificationValidSpin(userId, spinId) {
+      let data = request.resource.data;
+      let before = get(gamificationWalletPath(userId)).data;
+      let after = getAfter(gamificationWalletPath(userId)).data;
+      return spinId.matches('[A-Za-z0-9-]{1,100}') && slotValidReceipt(data)
+          && before.balance is int && before.balance >= data.bet
+          && before.balance - data.bet <= 9223372036854775807 - data.payout
+          && after.lastSpinId == spinId
+          && after.balance == before.balance - data.bet + data.payout
+          && after.updatedAt == request.time;
+    }
+
+    match /gamification/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+
+      allow create: if request.auth != null && request.auth.uid == userId
+          && gamificationValidWallet(userId);
+
+      allow update: if request.auth != null && request.auth.uid == userId
+          && (gamificationValidWallet(userId) || gamificationValidSpinWallet(userId));
+
+      allow delete: if false;
+
+      match /journalClaims/{observationId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+
+        allow create: if request.auth != null && request.auth.uid == userId
+            && gamificationValidClaim(userId, observationId);
+
+        allow update, delete: if false;
+      }
+
+      match /slotSpins/{spinId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+
+        allow create: if request.auth != null && request.auth.uid == userId
+            && gamificationValidSpin(userId, spinId);
+
+        allow update, delete: if false;
+      }
+    }
+
     // Following relationships
-
     match /follows/{followId} {
-
       function validFollow() {
         let data = request.resource.data;
-
         return signedIn()
-          && data.keys().hasAll([
-            'followerId',
-            'followingId',
-            'createdAt'
-          ])
-          && data.keys().hasOnly([
-            'followerId',
-            'followingId',
-            'createdAt'
-          ])
+          && data.keys().hasAll(['followerId', 'followingId', 'createdAt'])
+          && data.keys().hasOnly(['followerId', 'followingId', 'createdAt'])
           && data.followerId == request.auth.uid
           && data.followingId is string
           && data.followingId != request.auth.uid
           && followId == data.followerId + '_' + data.followingId
           && data.createdAt == request.time
-          && exists(
-            /databases/$(database)/documents/users/$(data.followingId)
-          );
+          && exists(/databases/$(database)/documents/users/$(data.followingId));
       }
 
       allow read: if signedIn();
-
       allow create: if validFollow();
 
       allow update: if validFollow()
@@ -445,8 +1086,130 @@ service cloud.firestore {
       allow delete: if isUser(resource.data.followerId);
     }
 
-    // Anything not listed above is closed.
+    // Private account moderation
+    function validAccountFlagUpdate(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastModerationActionId);
+      let history = getAfter(historyPath).data;
+      let previousFlag = resource == null
+        ? false
+        : resource.data.get('isFlagged', false);
+      return data.keys().hasAll(['isFlagged', 'lastModerationActionId'])
+        && data.keys().hasOnly(['isFlagged', 'lastModerationActionId'])
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && data.isFlagged is bool
+        && data.isFlagged != previousFlag
+        && data.lastModerationActionId is string
+        && !exists(historyPath)
+        && existsAfter(historyPath)
+        && history.adminId == request.auth.uid
+        && history.targetUserId == userId
+        && history.action == (data.isFlagged ? 'flag' : 'unflag')
+        && history.createdAt == request.time;
+    }
 
+    function validSuspensionDuration(expiration, days) {
+      let expected = request.time + duration.value(days, 'd');
+      return expiration >= expected - duration.value(5, 'm')
+        && expiration <= expected + duration.value(5, 'm');
+    }
+
+    function validAccountSuspension(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
+      let history = getAfter(historyPath).data;
+      return resource.data.get('permission', 'user') == 'user'
+        && resource.data.get('accountStatus', 'active') == 'active'
+        && data.diff(resource.data).affectedKeys().hasOnly([
+          'accountStatus',
+          'suspendedUntil',
+          'lastStatusActionId'
+        ])
+        && data.accountStatus == 'suspended'
+        && data.suspendedUntil is timestamp
+        && (validSuspensionDuration(data.suspendedUntil, 1)
+           || validSuspensionDuration(data.suspendedUntil, 3)
+           || validSuspensionDuration(data.suspendedUntil, 7)
+           || validSuspensionDuration(data.suspendedUntil, 30)
+        )
+        && data.lastStatusActionId is string
+        && !exists(historyPath)
+        && existsAfter(historyPath)
+        && history.adminId == request.auth.uid
+        && history.targetUserId == userId
+        && history.action == 'suspend'
+        && history.createdAt == request.time;
+    }
+
+    function validFlagHistory(actionId, data) {
+      let moderationPath = /databases/$(database)/documents/accountModeration/$(data.targetUserId);
+      let after = getAfter(moderationPath).data;
+      let previousFlag = exists(moderationPath)
+        ? get(moderationPath).data.isFlagged
+        : false;
+      return after.lastModerationActionId == actionId
+        && previousFlag != after.isFlagged
+        && after.isFlagged == (data.action == 'flag');
+    }
+
+    function validSuspensionHistory(actionId, data) {
+      let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
+      let before = get(userPath).data;
+      let after = getAfter(userPath).data;
+      return exists(userPath)
+        && before.get('permission', 'user') == 'user'
+        && before.get('accountStatus', 'active') == 'active'
+        && after.accountStatus == 'suspended'
+        && after.lastStatusActionId == actionId
+        && after.suspendedUntil is timestamp
+        && after.suspendedUntil > request.time;
+    }
+
+    function validModerationAction(actionId) {
+      let data = request.resource.data;
+      return data.keys().hasAll([
+          'adminId', 'targetUserId', 'action', 'reason', 'createdAt'])
+        && data.keys().hasOnly([
+          'adminId', 'targetUserId', 'action', 'reason', 'createdAt'])
+        && data.adminId == request.auth.uid
+        && data.targetUserId is string
+        && data.reason is string
+        && data.reason.size() > 0
+        && data.reason.size() <= 500
+        && data.reason.matches('(?s).*\\S.*')
+        && data.createdAt == request.time
+        && (
+          (
+            data.action in ['flag', 'unflag']
+            && validFlagHistory(actionId, data)
+          )
+          || (
+            data.action == 'suspend'
+            && validSuspensionHistory(actionId, data)
+          )
+        );
+    }
+
+    match /accountModeration/{userId} {
+      allow read: if isAdmin();
+
+      allow create, update: if isAdmin()
+        && validAccountFlagUpdate(userId);
+
+      allow delete: if false;
+    }
+
+    // Moderation history
+    match /moderationHistory/{actionId} {
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && validModerationAction(actionId);
+
+      allow update, delete: if false;
+    }
+
+    // Anything not listed above is closed.
     match /{document=**} {
       allow read, write: if false;
     }

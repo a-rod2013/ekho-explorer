@@ -12,6 +12,8 @@ object CommentFields {
     const val CREATED_AT = "createdAt"
 
     const val MAX_TEXT_LENGTH = 500
+
+    const val PARENT_COMMENT_ID = "parentCommentId"
 }
 
 /** One document per (comment, user): commentVotes/{commentId}_{userId}. */

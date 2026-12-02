@@ -6,6 +6,7 @@ import android.util.Log
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedVotesQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.VoteOnFeedPostTransaction
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPostQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserPostsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.UpdateUserAvatarCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserAvatarQuery
@@ -109,6 +110,17 @@ class AppContainer(
         return service.execute(GetUserPostsQuery(userId))
     }
 
+    /** Loads a notification's post, including the active user's vote. */
+    suspend fun getPost(postId: String): Post? {
+        val post = service.execute(GetPostQuery(postId)) ?: return null
+        val user = EhkoCache.activeUser
+
+        if (user.hidesPostsFrom(post.userId)) return null
+
+        val votes = getUserPostVotes(user.userId, listOf(postId))
+        return post.copy(myVote = votes[postId] ?: Vote.NONE)
+    }
+
     suspend fun getUserPostVotes(
         userId: String,
         postIds: List<String>
@@ -125,7 +137,7 @@ class AppContainer(
     ): Vote {
         return service.execute(
             VoteOnFeedPostTransaction(postId, userId, vote)
-        )
+        ).vote
     }
 
     suspend fun getUserAvatar(userId: String): UserAvatar? {

@@ -69,8 +69,11 @@ fun NotificationRow(notification: AppNotification, onClick: () -> Unit, modifier
 
 private fun NotificationType.message(): String = when (this) {
     NotificationType.POST_LIKE -> "liked your post"
+    NotificationType.POST_DISLIKE -> "disliked your post"
     NotificationType.COMMENT_LIKE -> "liked your comment"
+    NotificationType.COMMENT_DISLIKE -> "disliked your comment"
     NotificationType.POST_COMMENT -> "commented on your post"
+    NotificationType.COMMENT_REPLY -> "replied to your comment"
     NotificationType.POST_REMOVED -> "removed your post"
     NotificationType.PHOTO_REMOVED -> "removed a photo from your post"
 }

@@ -36,6 +36,7 @@ class NotificationService(private val service: FirestoreService) {
         preview: String = "",
         commentId: String? = null,
         recipientId: String? = null,
+        eventId: String? = null,
     ) {
         val actor = EhkoCache.activeUser
         if (!actor.isSignedIn) return
@@ -45,7 +46,7 @@ class NotificationService(private val service: FirestoreService) {
             service.execute(
                 SendNotificationCommand(
                     recipientId = recipient,
-                    notificationId = idFor(type, postId, commentId, actor.userId),
+                    notificationId = idFor(type, postId, commentId, actor.userId, eventId),
                     type = type,
                     actorId = actor.userId,
                     actorName = actor.userName,
@@ -66,27 +67,76 @@ class NotificationService(private val service: FirestoreService) {
         postId: String,
         commentId: String? = null,
         recipientId: String,
+        eventId: String? = null,
     ) {
         val actor = EhkoCache.activeUser
         if (!actor.isSignedIn || recipientId.isEmpty() || recipientId == actor.userId) return
         try {
-            service.execute(RetractNotificationCommand(recipientId, idFor(type, postId, commentId, actor.userId)))
+            service.execute(
+                RetractNotificationCommand(
+                    recipientId = recipientId,
+                    notificationId = idFor(
+                        type = type,
+                        postId = postId,
+                        commentId = commentId,
+                        actorId = actor.userId,
+                        eventId = eventId,
+                    ),
+                    actorId = actor.userId,
+                ),
+            )
         } catch (e: FirestoreException) {
             Log.w(TAG, "Could not retract $type notification: ${e.kind}", e)
         }
     }
 
-    private fun idFor(type: NotificationType, postId: String, commentId: String?, actorId: String): String =
-        when (type) {
+    private fun idFor(
+        type: NotificationType,
+        postId: String,
+        commentId: String?,
+        actorId: String,
+        eventId: String?,
+    ): String {
+        val base = when (type) {
             NotificationType.POST_REMOVED,
             NotificationType.PHOTO_REMOVED ->
                 error("Moderation notifications require a moderation transaction")
-            NotificationType.POST_LIKE -> NotificationFields.postLikeId(postId, actorId)
+            NotificationType.POST_LIKE ->
+                NotificationFields.postLikeId(postId, actorId)
+
+            NotificationType.POST_DISLIKE ->
+                NotificationFields.postDislikeId(postId, actorId)
+
             NotificationType.COMMENT_LIKE ->
-                NotificationFields.commentLikeId(requireNotNull(commentId) { "COMMENT_LIKE needs a commentId" }, actorId)
+                NotificationFields.commentLikeId(
+                    requireNotNull(commentId),
+                    actorId,
+                )
+
+            NotificationType.COMMENT_DISLIKE ->
+                NotificationFields.commentDislikeId(
+                    requireNotNull(commentId),
+                    actorId,
+                )
+
             NotificationType.POST_COMMENT ->
-                NotificationFields.postCommentId(requireNotNull(commentId) { "POST_COMMENT needs a commentId" })
+                NotificationFields.postCommentId(
+                    requireNotNull(commentId),
+                )
+
+            NotificationType.COMMENT_REPLY ->
+                NotificationFields.commentReplyId(
+                    requireNotNull(commentId),
+                )
         }
+
+        // Null retains the original ID format for older vote retractions.
+        return if (eventId == null) {
+            base
+        } else {
+            "${base}_event_$eventId"
+        }
+    }
 
     private companion object { const val TAG = "NotificationService" }
 }

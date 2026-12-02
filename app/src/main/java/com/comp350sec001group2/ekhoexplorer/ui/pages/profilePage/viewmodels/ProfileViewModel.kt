@@ -452,7 +452,7 @@ class ProfileViewModel(
 
         viewModelScope.launch {
             try {
-                container.voteOnProfilePost(postId, userId, tapped)
+                container.feedRepository.vote(postId, tapped)
 
                 // Reload authoritative counts and current vote
                 // after the Firestore transaction succeeds.

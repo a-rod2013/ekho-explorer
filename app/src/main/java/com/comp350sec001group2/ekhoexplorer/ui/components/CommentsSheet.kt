@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.comp350sec001group2.ekhoexplorer.EkhoApp
@@ -80,6 +81,9 @@ fun CommentsSheet(postId: String, onDismiss: () -> Unit) {
             onVote = viewModel::onVote,
             onSend = viewModel::onSend,
             onLoadMore = viewModel::loadMore,
+            onReply = viewModel::onReply,
+            onCancelReply = viewModel::onCancelReply,
+            onDraftChanged = viewModel::onDraftChanged,
             modifier = Modifier.fillMaxHeight(SHEET_HEIGHT_FRACTION),
         )
     }
@@ -93,19 +97,42 @@ fun CommentsContent(
     onVote: (commentId: String, vote: Vote) -> Unit,
     onSend: (String) -> Unit,
     onLoadMore: () -> Unit,
+    onReply: (Comment) -> Unit,
+    onCancelReply: () -> Unit,
+    onDraftChanged: (String)  -> Unit,
     modifier: Modifier = Modifier,
+    headerContent: (@Composable () -> Unit)? = null,
 ) {
     val d = AppStyle.dimens
-    Column(modifier = modifier.fillMaxWidth().imePadding()) {
-        Text(
-            text = "Comments",
-            style = AppStyle.type.username,
-            color = AppStyle.colors.textPrimary,
-            modifier = Modifier.padding(horizontal = d.lg, vertical = d.sm),
-        )
-        HorizontalDivider(color = AppStyle.colors.divider)
 
+    val orderedComments = remember(uiState.comments) {
+        orderCommentThreads(uiState.comments)
+    }
+
+    val commentsById = remember(uiState.comments) {
+        uiState.comments.associateBy { it.id }
+    }
+
+    Column(modifier = modifier.fillMaxWidth().imePadding()) {
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            headerContent?.let { header ->
+                item(key = "original_post") {
+                    header()
+                }
+            }
+
+            item(key = "comments_heading") {
+                Text(
+                    text = "Comments",
+                    style = AppStyle.type.username,
+                    color = AppStyle.colors.textPrimary,
+                    modifier = Modifier.padding(
+                        horizontal = d.lg,
+                        vertical = d.sm,
+                    ),
+                )
+                HorizontalDivider(color = AppStyle.colors.divider)
+            }
             if (uiState.comments.isEmpty() && !uiState.isLoading) {
                 item {
                     Text(
@@ -116,8 +143,42 @@ fun CommentsContent(
                     )
                 }
             }
-            items(items = uiState.comments, key = { it.id }) { comment ->
-                CommentRow(comment = comment, onVote = { vote -> onVote(comment.id, vote) })
+            items(items = orderedComments, key = { it.id }) { comment ->
+                val parent = commentsById[comment.parentCommentId]
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (comment.parentCommentId != null) {
+                                Modifier.padding(start = d.lg)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (comment.parentCommentId != null) {
+                        Text(
+                            text = if (parent != null) {
+                                "Reply to ${parent.username}"
+                            } else {
+                                "Reply to an earlier comment"
+                            },
+                            style = AppStyle.type.caption,
+                            color = AppStyle.colors.textSecondary,
+                            modifier = Modifier.padding(
+                                start = d.lg,
+                                top = d.sm,
+                            ),
+                        )
+                    }
+                    CommentRow(
+                        comment = comment,
+                        onVote = { vote -> onVote(comment.id, vote) },
+                        onReply = { onReply(comment) },
+                        replyEnabled = !uiState.isSending,
+                    )
+                }
             }
             if (uiState.hasMore && !uiState.isLoading) {
                 item {
@@ -139,12 +200,78 @@ fun CommentsContent(
         }
 
         HorizontalDivider(color = AppStyle.colors.divider)
-        CommentInput(onSend = onSend)
+
+        uiState.replyingTo?.let { parent ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = d.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Replying to ${parent.username}",
+                    style = AppStyle.type.caption,
+                    color = AppStyle.colors.textSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+
+                TextButton(
+                    onClick = onCancelReply,
+                    enabled = !uiState.isSending,
+                ) {
+                    Text("Cancel")
+                }
+            }
+        }
+        CommentInput(
+            text = uiState.draftText,
+            onTextChanged = onDraftChanged,
+            onSend = onSend,
+            isSending = uiState.isSending,
+            isReply = uiState.replyingTo != null,
+        )
     }
 }
 
+private fun orderCommentThreads(comments: List<Comment>): List<Comment> {
+    val knownIds = comments.mapTo(HashSet()) { it.id }
+    val children = comments.groupBy { it.parentCommentId }
+    val visited = HashSet<String>()
+    val ordered = mutableListOf<Comment>()
+
+    fun appendThread(root: Comment) {
+        val pending = java.util.ArrayDeque<Comment>()
+        pending.addLast(root)
+
+        while (pending.isNotEmpty()) {
+            val comment = pending.removeLast()
+            if (!visited.add(comment.id)) continue
+
+            ordered.add(comment)
+
+            children[comment.id].orEmpty().asReversed().forEach {
+                pending.addLast(it)
+            }
+        }
+    }
+
+    comments.filter {
+        it.parentCommentId == null || it.parentCommentId !in knownIds
+    }.forEach {
+        appendThread(it)
+    }
+
+    comments.forEach {
+        if (it.id !in visited) appendThread(it)
+    }
+
+    return ordered
+}
 @Composable
-private fun CommentRow(comment: Comment, onVote: (Vote) -> Unit, modifier: Modifier = Modifier) {
+private fun CommentRow(comment: Comment,
+                       onVote: (Vote) -> Unit,
+                       onReply: () -> Unit,
+                       replyEnabled: Boolean,
+                       modifier: Modifier = Modifier
+) {
 
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
@@ -229,15 +356,32 @@ private fun CommentRow(comment: Comment, onVote: (Vote) -> Unit, modifier: Modif
                 myVote = comment.myVote,
                 onVote = onVote,
             )
+            TextButton(
+                onClick = onReply,
+                enabled = replyEnabled,
+            ) {
+                Text(
+                    text = "Reply",
+                    style = AppStyle.type.caption,
+                    color = AppStyle.colors.textSecondary,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun CommentInput(onSend: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun CommentInput(
+    text: String,
+    onTextChanged: (String) -> Unit,
+    onSend: (String) -> Unit,
+    isSending: Boolean,
+    isReply: Boolean,
+    modifier: Modifier = Modifier
+) {
     val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     val d = AppStyle.dimens
-    var text by rememberSaveable { mutableStateOf("") }
+
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = d.lg, vertical = d.sm),
         verticalAlignment = Alignment.CenterVertically,
@@ -245,14 +389,15 @@ private fun CommentInput(onSend: (String) -> Unit, modifier: Modifier = Modifier
     ) {
         OutlinedTextField(
             value = text,
-            enabled = activeUser.canInteract,
-            onValueChange = { text = it.take(CommentFields.MAX_TEXT_LENGTH) },
+            onValueChange = onTextChanged,
+            enabled = activeUser.canInteract && !isSending,
             placeholder = {
                 Text(
-                    if (activeUser.isSuspended)
-                        "Commenting is temporarily restricted"
-                    else
-                        "Add a comment",
+                    text = when {
+                        activeUser.isSuspended -> "Commenting is temporarily restricted"
+                        isReply -> "Write a reply"
+                        else -> "Add a comment"
+                    },
                     style = AppStyle.type.searchHint
                 )
             },
@@ -261,19 +406,23 @@ private fun CommentInput(onSend: (String) -> Unit, modifier: Modifier = Modifier
             modifier = Modifier.weight(1f),
         )
         IconButton(
-            enabled = activeUser.canInteract && text.isNotBlank(),
+            enabled = activeUser.canInteract && text.isNotBlank() && !isSending,
             onClick = {
                 onSend(text)
-                text = ""
             },
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.Send,
-                contentDescription = "Post comment",
-                tint = if (activeUser.canInteract && text.isNotBlank())
+                contentDescription = when {
+                    isSending -> "Sending"
+                    isReply -> "Post Reply"
+                    else -> "Post comment"
+                },
+                tint = if (activeUser.canInteract && text.isNotBlank() && !isSending) {
                     AppStyle.colors.accent
-                else
-                    AppStyle.colors.textSecondary,
+                } else {
+                    AppStyle.colors.textSecondary
+                },
             )
         }
     }
