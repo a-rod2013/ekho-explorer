@@ -88,10 +88,6 @@ sealed class Screen(
         title = "Reports"
     )
 
-    data object AdminContentModeration : Screen(
-        destination = "adminContentModeration",
-        title = "Content Moderation"
-    )
 
     data object AdminModerationHistory : Screen(
         destination = "adminModerationHistory",

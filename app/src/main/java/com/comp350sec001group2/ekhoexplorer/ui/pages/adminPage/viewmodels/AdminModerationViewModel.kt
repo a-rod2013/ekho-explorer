@@ -2,6 +2,8 @@ package com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.viewmodels
 
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoLoader
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.*
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -13,6 +15,30 @@ import com.comp350sec001group2.ekhoexplorer.EkhoApp
 class AdminModerationViewModel(
     private val container: AppContainer
 ) : ViewModel() {
+
+    val pendingAppeals = flow<Int?> {
+        requireAdmin()
+        emitAll(container.adminRepository.observePendingAppeals())
+    }.catch { e ->
+        android.util.Log.w("AdminModeration", "Appeal count unavailable", e)
+        emit(null)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(0, 0),
+        null
+    )
+
+    val pendingReports = flow<Int?> {
+        requireAdmin()
+        emitAll(container.adminRepository.observePendingReports())
+    }.catch { e ->
+        android.util.Log.w("AdminModeration", "Report count unavailable", e)
+        emit(null)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(0, 0),
+        null
+    )
 
     val photos: PhotoLoader = PhotoLoader { postId, index ->
         requireAdmin()

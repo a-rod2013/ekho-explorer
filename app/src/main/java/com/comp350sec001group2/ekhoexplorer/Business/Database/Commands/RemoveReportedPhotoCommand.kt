@@ -74,6 +74,26 @@ class RemoveReportedPhotoCommand(
                 )
             }
 
+            val recipientId = requireNotNull(post.getString(PostFields.USER_ID))
+            val notificationRef = db.collection(
+                NotificationFields.USERS,
+                recipientId,
+                NotificationFields.COLLECTION
+            ).document()
+
+            transaction.set(
+                notificationRef,
+                mapOf(
+                    NotificationFields.TYPE to NotificationType.PHOTO_REMOVED.name,
+                    NotificationFields.ACTOR_ID to adminId,
+                    NotificationFields.ACTOR_NAME to "Administrator",
+                    NotificationFields.POST_ID to postId,
+                    NotificationFields.PREVIEW to resolution.trim(),
+                    NotificationFields.READ to false,
+                    NotificationFields.CREATED_AT to FieldValue.serverTimestamp()
+                )
+            )
+
             transaction.delete(refs.last())
 
             transaction.update(

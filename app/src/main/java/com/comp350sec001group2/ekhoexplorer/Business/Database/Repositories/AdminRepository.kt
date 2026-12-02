@@ -1,6 +1,8 @@
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
 import com.google.firebase.firestore.Source
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Streams.ObservePendingReportsStream
+import kotlinx.coroutines.flow.Flow
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPostPhotoQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.RemoveReportedPhotoCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.RemoveReportedPostCommand
@@ -26,6 +28,10 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.BanUserCo
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.UnbanUserCommand
 
 interface AdminRepository {
+
+    fun observePendingAppeals(): Flow<Int>
+
+    fun observePendingReports(): Flow<Int>
 
     suspend fun removeReportedPost(
         reportId: String,
@@ -112,6 +118,12 @@ interface AdminRepository {
 class FirestoreAdminRepository(
     private val service: FirestoreService,
 ) : AdminRepository {
+
+    override fun observePendingAppeals(): Flow<Int> =
+        service.stream(ObservePendingReportsStream(appeals = true))
+
+    override fun observePendingReports(): Flow<Int> =
+        service.stream(ObservePendingReportsStream(appeals = false))
 
     override suspend fun removeReportedPost(
         reportId: String,

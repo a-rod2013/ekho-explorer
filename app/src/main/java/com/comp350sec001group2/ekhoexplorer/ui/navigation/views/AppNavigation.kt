@@ -270,7 +270,6 @@ private fun AppNavHost(
                         Screen.AdminDashboard.destination -> "Admin Dashboard"
                         Screen.AdminUserManagement.destination -> "User Management"
                         Screen.AdminReports.destination -> "Reports"
-                        Screen.AdminContentModeration.destination -> "Content Moderation"
                         Screen.AdminModerationHistory.destination -> "Moderation History"
                         Screen.Journal.destination -> "Field Journal"
                         Screen.JournalCard.destination -> "Species Card"
@@ -303,7 +302,6 @@ private fun AppNavHost(
                         currentDestination == Screen.AdminDashboard.destination ||
                         currentDestination == Screen.AdminUserManagement.destination ||
                         currentDestination == Screen.AdminReports.destination ||
-                        currentDestination == Screen.AdminContentModeration.destination ||
                         currentDestination == Screen.AdminModerationHistory.destination
                     ) {
                         { navController.popBackStack() }
@@ -670,9 +668,6 @@ private fun AppNavHost(
                             onReports = {
                                 navController.navigate(Screen.AdminReports.destination)
                             },
-                            onContentModeration = {
-                                navController.navigate(Screen.AdminContentModeration.destination)
-                            },
                             onModerationHistory = {
                                 navController.navigate(Screen.AdminModerationHistory.destination)
                             }
@@ -698,13 +693,6 @@ private fun AppNavHost(
                     }
                 }
 
-                composable(Screen.AdminContentModeration.destination) {
-                    if (activeUser.isSignedIn && activeUser.isAdmin) {
-                        Text("Content Moderation")
-                    } else {
-                        Text("Access denied")
-                    }
-                }
 
                 composable(Screen.AdminModerationHistory.destination) {
                     if (activeUser.isSignedIn && activeUser.isAdmin) {

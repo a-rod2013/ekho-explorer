@@ -8,13 +8,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.Alignment
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.*
 import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.viewmodels.*
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
 @Composable
-fun AdminReportsScreen() {
+fun AdminReportsScreen(
+    vm: AdminModerationViewModel =
+        viewModel(factory = adminModerationViewModelFactory)
+) {
+    val appeals by vm.pendingAppeals.collectAsStateWithLifecycle()
+    val reports by vm.pendingReports.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(0) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -22,13 +29,29 @@ fun AdminReportsScreen() {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Account Appeals") }
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Account Appeals")
+                        PendingCountBadge(appeals)
+                    }
+                }
             )
 
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Content Reports") }
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Content Reports")
+                        PendingCountBadge(reports)
+                    }
+                }
             )
         }
 

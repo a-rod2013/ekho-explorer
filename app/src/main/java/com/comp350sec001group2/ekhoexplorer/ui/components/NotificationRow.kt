@@ -11,6 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,11 +39,34 @@ fun NotificationRow(notification: AppNotification, onClick: () -> Unit, modifier
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(d.md),
     ) {
-        Avatar(url = notification.actorAvatarUrl)
+        if (isModeration) {
+            Box(
+                modifier = Modifier.size(d.avatar),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = "Administrative notice",
+                    tint = Color(0xFFB7791F),
+                    modifier = Modifier.size(d.xl)
+                )
+            }
+        } else {
+            Avatar(url = notification.actorAvatarUrl)
+        }
         Column(modifier = Modifier.weight(1f)) {
+            if (isModeration) {
+                Text(
+                    text = "ADMIN NOTICE",
+                    style = AppStyle.type.caption,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFB7791F)
+                )
+            }
             Text(
                 text = "${notification.actorName} ${notification.type.message()}",
                 style = AppStyle.type.caption,
+                fontWeight = if (isModeration) FontWeight.Bold else null,
                 color = AppStyle.colors.textPrimary,
             )
             if (notification.preview.isNotBlank()) {
@@ -55,6 +83,14 @@ fun NotificationRow(notification: AppNotification, onClick: () -> Unit, modifier
                 style = AppStyle.type.captionAction,
                 color = AppStyle.colors.textSecondary,
             )
+            if (notification.type == NotificationType.PHOTO_REMOVED) {
+                Text(
+                    text = "View post",
+                    style = AppStyle.type.captionAction,
+                    color = AppStyle.colors.accent,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
         if (!notification.isRead) {
             Box(

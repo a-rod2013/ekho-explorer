@@ -4,7 +4,11 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          || usersDoc(request.auth.uid).get('accountStatus', 'active') != 'banned'
+        );
     }
 
     function isUser(uid) {
@@ -18,6 +22,15 @@ service cloud.firestore {
           /databases/$(database)/documents/posts/$(postId)
         ).data.userId == request.auth.uid;
     }
+
+    function adminPostRemoval(postId) {
+  let path = /databases/$(database)/documents/posts/$(postId);
+
+  return isAdmin()
+    && exists(path)
+    && get(path).data.get('type', '') != 'verification'
+    && !existsAfter(path);
+}
 
     function counterStepOk(newData, oldData, field) {
       return !(field in newData.diff(oldData).affectedKeys())
@@ -37,6 +50,49 @@ service cloud.firestore {
               .matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
         );
     }
+    function validModerationNotification(d, recipientId) {
+  let path = /databases/$(database)/documents/posts/$(d.postId);
+  let before = get(path).data;
+
+  return d.keys().hasAll([
+      'type', 'actorId', 'actorName',
+      'postId', 'preview', 'read', 'createdAt'
+    ])
+    && d.keys().hasOnly([
+      'type', 'actorId', 'actorName',
+      'postId', 'preview', 'read', 'createdAt'
+    ])
+    && d.type in ['POST_REMOVED', 'PHOTO_REMOVED']
+    && d.actorId == request.auth.uid
+    && d.actorName == 'Administrator'
+    && d.postId is string
+    && d.postId.size() > 0
+    && d.postId.size() <= 128
+    && d.preview is string
+    && d.preview.size() >= 1
+    && d.preview.size() <= 300
+    && d.preview.matches('(?s).*\\S.*')
+    && d.read == false
+    && d.createdAt == request.time
+    && exists(path)
+    && before.userId == recipientId
+    && before.get('type', '') != 'verification'
+    && (
+      (d.type == 'POST_REMOVED'
+        && !existsAfter(path))
+      ||
+      (d.type == 'PHOTO_REMOVED'
+        && existsAfter(path)
+        && before.photoCount is int
+        && before.photoCount >= 1
+        && before.photoCount <= 5
+        && getAfter(path).data.photoCount ==
+            before.photoCount - 1
+        && !existsAfter(
+          /databases/$(database)/documents/posts/$(d.postId)/photos/$(string(before.photoCount - 1))
+        ))
+    );
+}
 
     function validNotification(d, notificationId, actorUid) {
       let commentId = d.get('commentId', '');
@@ -91,26 +147,33 @@ service cloud.firestore {
     match /users/{userId} {
       // Anyone signed in can look up one profile, but not list them all.
       // Only administrators can list all users.
-      allow get: if signedIn();
+      allow get: if signedIn()
+        || (request.auth != null && request.auth.uid == userId);
       allow list: if isAdmin();
 
       allow create: if isUser(userId)
         && validProfile(request.resource.data);
 
+      // Account owner can edit bio, journal privacy, and account privacy.
       allow update: if isUser(userId)
         && request.resource.data.diff(resource.data)
-            .affectedKeys().hasOnly(["bio", "journalPrivate"])
+            .affectedKeys().hasOnly(["bio", "journalPrivate", "isPrivate"])
         && (!("bio" in request.resource.data.diff(resource.data).affectedKeys())
             || (request.resource.data.bio is string
                 && request.resource.data.bio.size() <= 160))
         && (!("journalPrivate" in request.resource.data.diff(resource.data).affectedKeys())
             || (request.resource.data.journalPrivate is bool
-        && (request.resource.data.journalPrivate == true
-            || isAccountActive(userId))));
+                && (request.resource.data.journalPrivate == true
+                    || isAccountActive(userId))))
+        && (!("isPrivate" in request.resource.data.diff(resource.data).affectedKeys())
+            || request.resource.data.isPrivate is bool);
 
       // Administrators can suspend general user accounts.
       allow update: if isAdmin()
-        && validAccountSuspension(userId);
+        && (validAccountSuspension(userId)
+           || validAccountLiftSuspension(userId)
+           || validAccountBan(userId)
+           || validAccountUnban(userId));
       allow delete: if false;
 
       // Profile Avatars
@@ -192,6 +255,7 @@ service cloud.firestore {
           && request.resource.data.cardPhotoCount >= 0 && request.resource.data.cardPhotoCount <= 5;
 
         allow update: if isUser(userId)
+          && isAccountActive(userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'verificationStatus', 'verificationPollId', 'updatedAt'
           ])
@@ -304,7 +368,13 @@ service cloud.firestore {
           );
 
         allow create: if signedIn()
+          && isAccountActive(request.auth.uid)
           && validNotification(request.resource.data, notificationId, request.auth.uid);
+
+        allow create: if isAdmin()
+  && validModerationNotification(
+    request.resource.data, userId
+  );
 
         // After creation, only the recipient can change the read flag.
         allow update: if isUser(userId)
@@ -342,14 +412,27 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create: if signedIn()
+        && isAccountActive(request.auth.uid)
         && request.resource.data.userId == request.auth.uid
         && (request.resource.data.get('type', '') != 'verification'
             || (request.resource.data.get('pollId', '') == postId
                 && existsAfter(/databases/$(database)/documents/polls/$(postId))
                 && getAfter(/databases/$(database)/documents/polls/$(postId)).data.ownerId == request.auth.uid));
 
+      // Allow an author to synchronize existing post visibility with their
+      // account's privacy setting (including a new profile value in a batch).
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['isPublic'])
+        && request.resource.data.isPublic is bool
+        && getAfter(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.get('isPrivate', false) == !request.resource.data.isPublic;
+
       // Voting and commenting change these counters.
       allow update: if signedIn()
+        && isAccountActive(request.auth.uid)
         && request.resource.data.diff(resource.data)
           .affectedKeys()
           .hasOnly([
@@ -361,13 +444,30 @@ service cloud.firestore {
         && counterStepOk(request.resource.data, resource.data, 'downCount')
         && counterStepOk(request.resource.data, resource.data, 'commentCount');
 
-      allow delete: if signedIn()
-        && resource.data.userId == request.auth.uid;
+      // Administrator photo removal.
+      allow update: if isAdmin()
+        && resource.data.get('type', '') != 'verification'
+        && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['photoCount'])
+        && resource.data.photoCount is int
+        && resource.data.photoCount >= 1
+        && resource.data.photoCount <= 5
+        && request.resource.data.photoCount is int
+        && request.resource.data.photoCount ==
+            resource.data.photoCount - 1
+        && !existsAfter(
+          /databases/$(database)/documents/posts/$(postId)/photos/$(string(resource.data.photoCount - 1))
+        );
+
+      allow delete: if (signedIn()
+    && resource.data.userId == request.auth.uid)
+    || adminPostRemoval(postId);
 
       match /photos/{position} {
         allow read: if signedIn();
 
         allow create: if signedIn()
+          && isAccountActive(request.auth.uid)
           && position in ['0', '1', '2', '3', '4']
           && getAfter(
             /databases/$(database)/documents/posts/$(postId)
@@ -382,18 +482,45 @@ service cloud.firestore {
           && request.resource.data.width is int
           && request.resource.data.height is int;
 
-        allow update: if false;
+                function adminPhotoRemoval() {
+          let path = /databases/$(database)/documents/posts/$(postId);
+          let before = get(path).data;
+          let after = getAfter(path).data;
 
-        allow delete: if isPostAuthor(postId);
+          return isAdmin()
+            && before.get('type', '') != 'verification'
+            && before.photoCount is int
+            && before.photoCount >= 1
+            && before.photoCount <= 5
+            && after.photoCount == before.photoCount - 1;
+        }
+
+        allow update: if adminPhotoRemoval()
+          && position in ['0', '1', '2', '3']
+          && int(position) < getAfter(
+            /databases/$(database)/documents/posts/$(postId)
+          ).data.photoCount
+          && request.resource.data == get(
+            /databases/$(database)/documents/posts/$(postId)/photos/$(string(int(position) + 1))
+          ).data;
+
+        allow delete: if isPostAuthor(postId)
+  || adminPostRemoval(postId)
+  || (adminPhotoRemoval()
+      && position == string(getAfter(
+        /databases/$(database)/documents/posts/$(postId)
+      ).data.photoCount));
       }
 
       match /comments/{commentId} {
         allow read: if signedIn();
 
         allow create: if signedIn()
+          && isAccountActive(request.auth.uid)
           && request.resource.data.userId == request.auth.uid;
 
         allow update: if signedIn()
+          && isAccountActive(request.auth.uid)
           && request.resource.data.diff(resource.data)
             .affectedKeys()
             .hasOnly([
@@ -404,11 +531,12 @@ service cloud.firestore {
           && counterStepOk(request.resource.data, resource.data, 'downCount');
 
         // The commenter or the post's author.
-        allow delete: if signedIn()
-          && (
-            resource.data.userId == request.auth.uid
-            || isPostAuthor(postId)
-          );
+        allow delete: if (signedIn()
+    && (
+      resource.data.userId == request.auth.uid
+      || isPostAuthor(postId)
+    ))
+    || adminPostRemoval(postId);
       }
     }
 
@@ -418,16 +546,18 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create, update: if signedIn()
+        && isAccountActive(request.auth.uid)
         && request.resource.data.userId == request.auth.uid
         && voteId.matches('.*_' + request.auth.uid)
         && request.resource.data.value in ['UP', 'DOWN'];
 
       // The voter or the post's author.
-      allow delete: if signedIn()
-        && (
-          voteId.matches('.*_' + request.auth.uid)
-          || isPostAuthor(resource.data.postId)
-        );
+      allow delete: if (signedIn()
+    && (
+      voteId.matches('.*_' + request.auth.uid)
+      || isPostAuthor(resource.data.postId)
+    ))
+    || adminPostRemoval(resource.data.postId);
     }
 
     // commentVotes/{commentId}_{userId}
@@ -436,15 +566,17 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create, update: if signedIn()
+        && isAccountActive(request.auth.uid)
         && request.resource.data.userId == request.auth.uid
         && voteId.matches('.*_' + request.auth.uid)
         && request.resource.data.value in ['UP', 'DOWN'];
 
-      allow delete: if signedIn()
-        && (
-          voteId.matches('.*_' + request.auth.uid)
-          || isPostAuthor(resource.data.postId)
-        );
+      allow delete: if (signedIn()
+    && (
+      voteId.matches('.*_' + request.auth.uid)
+      || isPostAuthor(resource.data.postId)
+    ))
+    || adminPostRemoval(resource.data.postId);
     }
 
     // Blocked/hidden accounts
@@ -467,13 +599,16 @@ service cloud.firestore {
     }
 
     function isAccountActive(uid) {
-      let profile = usersDoc(uid);
+      return isActiveProfile(usersDoc(uid));
+    }
+
+    function isActiveProfile(profile) {
       return profile.get('accountStatus', 'active') == 'active'
         || (
           profile.get('accountStatus', 'active') == 'suspended'
           && profile.get('suspendedUntil', null) is timestamp
           && profile.suspendedUntil <= request.time
-        );
+      );
     }
 
     function pollDoc(pollId) {
@@ -542,6 +677,8 @@ service cloud.firestore {
       allow get, list: if canReadTrailData(resource.data);
 
       allow create: if signedIn()
+        && (isAccountActive(request.auth.uid)
+            || request.resource.data.visibility == 'private')
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.keys().hasOnly([
           'ownerId', 'ownerName', 'name', 'description', 'location', 'lengthMeters',
@@ -557,7 +694,15 @@ service cloud.firestore {
         && request.resource.data.ratingSum == 0
         && request.resource.data.ratingCount == 0;
 
-      allow update: if signedIn() && canReadTrailData(resource.data) && (
+      allow update: if signedIn()
+        && canReadTrailData(resource.data)
+        && (isAccountActive(request.auth.uid)
+            || (resource.data.ownerId == request.auth.uid
+                && request.resource.data.visibility == 'private'
+                && request.resource.data.verificationRequested == false
+                && !request.resource.data.diff(resource.data)
+                    .affectedKeys().hasAny(['ratingSum', 'ratingCount'])))
+        && (
         // Reviews only touch the two rating counters.
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['ratingSum', 'ratingCount'])
@@ -594,6 +739,8 @@ service cloud.firestore {
 
         // update replaces a picture when the author edits the trail's pictures.
         allow create, update: if canManageTrailAfter(trailId)
+          && (isAccountActive(request.auth.uid)
+              || trailDataAfter(trailId).visibility == 'private')
           && position in ['0', '1', '2', '3', '4']
           && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
           && request.resource.data.data is bytes
@@ -621,6 +768,7 @@ service cloud.firestore {
         allow read: if canReadTrailData(trailData(trailId));
 
         allow create: if signedIn()
+          && isAccountActive(request.auth.uid)
           && reviewId == request.auth.uid
           && canReadTrailData(trailData(trailId))
           && request.resource.data.keys().hasAll(
@@ -635,6 +783,7 @@ service cloud.firestore {
           && request.resource.data.updatedAt is timestamp;
 
         allow update: if signedIn()
+          && isAccountActive(request.auth.uid)
           && canReadTrailData(trailData(trailId))
           && (
             // A heart only moves the heart counter.
@@ -658,6 +807,7 @@ service cloud.firestore {
 
           // update replaces a picture when the reviewer edits their pictures.
           allow create, update: if signedIn()
+            && isAccountActive(request.auth.uid)
             && reviewId == request.auth.uid
             && position in ['0', '1', '2']
             && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
@@ -676,6 +826,7 @@ service cloud.firestore {
         allow read: if canReadTrailData(trailData(trailId));
 
         allow create: if signedIn()
+          && isAccountActive(request.auth.uid)
           && canReadTrailData(trailData(trailId))
           && request.resource.data.keys().hasOnly(['reviewId', 'userId'])
           && request.resource.data.userId == request.auth.uid
@@ -717,16 +868,78 @@ service cloud.firestore {
         && d.createdAt == request.time;
     }
 
+    function validBanAppeal(data, requestId) {
+     let user = usersDoc(request.auth.uid);
+     return user.get('accountStatus', 'active') == 'banned'
+       && data.keys().hasAll([
+         'userId', 'type', 'banActionId',
+         'reason', 'status', 'createdAt'
+       ])
+       && data.keys().hasOnly([
+         'userId', 'type', 'banActionId',
+         'reason', 'status', 'createdAt'
+       ])
+       && data.userId == request.auth.uid
+       && data.type == 'banAppeal'
+       && data.banActionId is string
+       && data.banActionId == user.get('lastStatusActionId', '')
+       && data.banActionId.size() > 0
+       && requestId == request.auth.uid + '_banAppeal_' + data.banActionId
+       && data.reason is string
+       && data.reason.size() >= 1
+       && data.reason.size() <= 500
+       && data.reason.matches('(?s).*\\S.*')
+       && data.status == 'pending'
+       && data.createdAt == request.time;
+   }
+
+   function validBanAppealResolution() {
+  let before = usersDoc(resource.data.userId);
+  let after = getAfter(
+    /databases/$(database)/documents/users/$(resource.data.userId)
+  ).data;
+
+  return resource.data.type == 'banAppeal'
+    && before.get('permission', 'user') == 'user'
+    && before.get('accountStatus', 'active') == 'banned'
+    && before.get('lastStatusActionId', '') == resource.data.banActionId
+    && request.resource.data.adminNote is string
+    && request.resource.data.adminNote.size() >= 1
+    && request.resource.data.adminNote.size() <= 300
+    && request.resource.data.adminNote.matches('(?s).*\\S.*')
+    && (
+      (
+        request.resource.data.status == 'approved'
+        && after.accountStatus == 'active'
+        && after.lastStatusActionId != resource.data.banActionId
+      )
+      ||
+      (
+        request.resource.data.status == 'rejected'
+        && after.accountStatus == 'banned'
+        && after.lastStatusActionId == resource.data.banActionId
+      )
+    );
+}
+
     match /supportRequests/{requestId} {
-      allow get: if signedIn()
-        && (requestId == request.auth.uid + '_usernameChange' || isAdmin());
+      allow get: if isAdmin()
+        || (signedIn()
+            && requestId == request.auth.uid + '_usernameChange')
+        || (request.auth != null
+            && usersDoc(request.auth.uid).get('accountStatus', 'active') == 'banned'
+            && requestId == request.auth.uid + '_banAppeal_'
+                + usersDoc(request.auth.uid).get('lastStatusActionId', ''));
 
       // Listing is for admins; a person reads their own request by its id.
       allow list: if isAdmin();
 
-      allow create: if signedIn()
-        && requestId == request.auth.uid + '_usernameChange'
-        && validSupportRequest(request.resource.data, request.auth.uid);
+      allow create: if
+        (signedIn()
+           && requestId == request.auth.uid + '_usernameChange'
+           && validSupportRequest(request.resource.data, request.auth.uid))
+        || (request.auth != null
+           && validBanAppeal(request.resource.data, requestId));
 
       allow update: if signedIn() && (
         // The owner asks again after a decision.
@@ -739,6 +952,10 @@ service cloud.firestore {
         // An admin decides.
         (
           isAdmin()
+          && (
+             resource.data.type == 'usernameChange'
+             || validBanAppealResolution()
+          )
           && resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['status', 'resolvedBy', 'resolvedAt', 'adminNote'])
@@ -782,6 +999,7 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalCards/$(request.resource.data.cardId)).data.verificationStatus == 'polling';
 
       allow update: if signedIn()
+        && isAccountActive(request.auth.uid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['yesCount', 'noCount'])
         && resource.data.status == 'open'
         && request.time < resource.data.endsAt
@@ -795,7 +1013,8 @@ service cloud.firestore {
                 && request.resource.data.yesCount == resource.data.yesCount
                 && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.vote == 'NO'));
 
-      allow update: if (resource.data.ownerId == request.auth.uid || isAdmin())
+      allow update: if signedIn()
+        && (resource.data.ownerId == request.auth.uid || isAdmin())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
         && resource.data.status == 'open'
         && request.time >= resource.data.endsAt
@@ -805,7 +1024,8 @@ service cloud.firestore {
                ? 'inconclusive'
                : (resource.data.yesCount * 3 >= (resource.data.yesCount + resource.data.noCount) * 2 ? 'passed' : 'failed'));
 
-      allow update: if resource.data.ownerId == request.auth.uid
+      allow update: if signedIn()
+        && resource.data.ownerId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
         && resource.data.status == 'open'
         && request.resource.data.status == 'cancelled'
@@ -817,6 +1037,7 @@ service cloud.firestore {
         allow get, list: if signedIn();
 
         allow create: if signedIn()
+          && isAccountActive(request.auth.uid)
           && n in ['0', '1', '2']
           && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.ownerId == request.auth.uid
           && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
@@ -836,6 +1057,7 @@ service cloud.firestore {
         allow list: if isAdmin();
 
         allow create: if signedIn()
+          && isAccountActive(request.auth.uid)
           && voterId == request.auth.uid
           && request.resource.data.keys().hasOnly(['vote', 'votedAt'])
           && request.resource.data.vote in ['YES', 'NO']
@@ -1032,29 +1254,29 @@ service cloud.firestore {
     }
 
     match /gamification/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
+      allow read: if isUser(userId);
 
-      allow create: if request.auth != null && request.auth.uid == userId
+      allow create: if isUser(userId)
           && gamificationValidWallet(userId);
 
-      allow update: if request.auth != null && request.auth.uid == userId
+      allow update: if isUser(userId)
           && (gamificationValidWallet(userId) || gamificationValidSpinWallet(userId));
 
       allow delete: if false;
 
       match /journalClaims/{observationId} {
-        allow read: if request.auth != null && request.auth.uid == userId;
+        allow read: if isUser(userId);
 
-        allow create: if request.auth != null && request.auth.uid == userId
+        allow create: if isUser(userId)
             && gamificationValidClaim(userId, observationId);
 
         allow update, delete: if false;
       }
 
       match /slotSpins/{spinId} {
-        allow read: if request.auth != null && request.auth.uid == userId;
+        allow read: if isUser(userId);
 
-        allow create: if request.auth != null && request.auth.uid == userId
+        allow create: if isUser(userId)
             && gamificationValidSpin(userId, spinId);
 
         allow update, delete: if false;
@@ -1066,6 +1288,7 @@ service cloud.firestore {
       function validFollow() {
         let data = request.resource.data;
         return signedIn()
+          && isAccountActive(request.auth.uid)
           && data.keys().hasAll(['followerId', 'followingId', 'createdAt'])
           && data.keys().hasOnly(['followerId', 'followingId', 'createdAt'])
           && data.followerId == request.auth.uid
@@ -1119,7 +1342,7 @@ service cloud.firestore {
       let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
       let history = getAfter(historyPath).data;
       return resource.data.get('permission', 'user') == 'user'
-        && resource.data.get('accountStatus', 'active') == 'active'
+        && isActiveProfile(resource.data)
         && data.diff(resource.data).affectedKeys().hasOnly([
           'accountStatus',
           'suspendedUntil',
@@ -1140,7 +1363,73 @@ service cloud.firestore {
         && history.action == 'suspend'
         && history.createdAt == request.time;
     }
+    function validAccountLiftSuspension(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
+      let history = getAfter(historyPath).data;
 
+     return resource.data.get('permission', 'user') == 'user'
+       && resource.data.get('accountStatus', 'active') == 'suspended'
+       && !isActiveProfile(resource.data)
+       && data.diff(resource.data).affectedKeys().hasOnly([
+         'accountStatus',
+         'suspendedUntil',
+         'lastStatusActionId'
+       ])
+       && data.accountStatus == 'active'
+       && !('suspendedUntil' in data)
+       && data.lastStatusActionId is string
+       && !exists(historyPath)
+       && existsAfter(historyPath)
+       && history.adminId == request.auth.uid
+       && history.targetUserId == userId
+       && history.action == 'liftSuspension'
+       && history.createdAt == request.time;
+   }
+       function validAccountBan(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
+      let history = getAfter(historyPath).data;
+
+      return resource.data.get('permission', 'user') == 'user'
+        && resource.data.get('accountStatus', 'active') in ['active', 'suspended']
+        && data.diff(resource.data).affectedKeys().hasOnly([
+          'accountStatus',
+          'suspendedUntil',
+          'lastStatusActionId'
+        ])
+        && data.accountStatus == 'banned'
+        && !('suspendedUntil' in data)
+        && data.lastStatusActionId is string
+        && !exists(historyPath)
+        && existsAfter(historyPath)
+        && history.adminId == request.auth.uid
+        && history.targetUserId == userId
+        && history.action == 'ban'
+        && history.createdAt == request.time;
+    }
+    function validAccountUnban(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
+      let history = getAfter(historyPath).data;
+
+      return resource.data.get('permission', 'user') == 'user'
+        && resource.data.get('accountStatus', 'active') == 'banned'
+        && data.diff(resource.data).affectedKeys().hasOnly([
+          'accountStatus',
+          'suspendedUntil',
+          'lastStatusActionId'
+        ])
+        && data.accountStatus == 'active'
+        && !('suspendedUntil' in data)
+        && data.lastStatusActionId is string
+        && !exists(historyPath)
+        && existsAfter(historyPath)
+        && history.adminId == request.auth.uid
+        && history.targetUserId == userId
+        && history.action == 'unban'
+        && history.createdAt == request.time;
+    }
     function validFlagHistory(actionId, data) {
       let moderationPath = /databases/$(database)/documents/accountModeration/$(data.targetUserId);
       let after = getAfter(moderationPath).data;
@@ -1151,20 +1440,60 @@ service cloud.firestore {
         && previousFlag != after.isFlagged
         && after.isFlagged == (data.action == 'flag');
     }
-
     function validSuspensionHistory(actionId, data) {
       let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
       let before = get(userPath).data;
       let after = getAfter(userPath).data;
       return exists(userPath)
         && before.get('permission', 'user') == 'user'
-        && before.get('accountStatus', 'active') == 'active'
+        && isActiveProfile(before)
         && after.accountStatus == 'suspended'
         && after.lastStatusActionId == actionId
         && after.suspendedUntil is timestamp
         && after.suspendedUntil > request.time;
     }
+    function validLiftSuspensionHistory(actionId, data) {
+     let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
+     let before = get(userPath).data;
+     let after = getAfter(userPath).data;
+     return exists(userPath)
+       && before.get('permission', 'user') == 'user'
+       && before.get('accountStatus', 'active') == 'suspended'
+       && !isActiveProfile(before)
+       && after.accountStatus == 'active'
+       && !('suspendedUntil' in after)
+       && after.lastStatusActionId == actionId;
+     }
+       function validBanHistory(actionId, data) {
+          let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
+          let before = get(userPath).data;
+          let after = getAfter(userPath).data;
+         return exists(userPath)
+           && before.get('permission', 'user') == 'user'
+           && before.get('accountStatus', 'active') in ['active', 'suspended']
+           && after.accountStatus == 'banned'
+           && !('suspendedUntil' in after)
+           && after.lastStatusActionId == actionId
+           && data.reason in [
+              'Inappropriate content',
+              'Harassment or bullying',
+              'Spam or misleading content',
+              'Misuse of application features',
+              'Repeated community guideline violations'
+             ];
+        }
+    function validUnbanHistory(actionId, data) {
+      let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
+      let before = get(userPath).data;
+      let after = getAfter(userPath).data;
 
+      return exists(userPath)
+        && before.get('permission', 'user') == 'user'
+        && before.get('accountStatus', 'active') == 'banned'
+        && after.accountStatus == 'active'
+        && !('suspendedUntil' in after)
+        && after.lastStatusActionId == actionId;
+    }
     function validModerationAction(actionId) {
       let data = request.resource.data;
       return data.keys().hasAll([
@@ -1187,6 +1516,18 @@ service cloud.firestore {
             data.action == 'suspend'
             && validSuspensionHistory(actionId, data)
           )
+                    || (
+            data.action == 'liftSuspension'
+            && validLiftSuspensionHistory(actionId, data)
+          )
+          || (
+            data.action == 'ban'
+            && validBanHistory(actionId, data)
+          )
+          || (
+            data.action == 'unban'
+            && validUnbanHistory(actionId, data)
+          )
         );
     }
 
@@ -1201,13 +1542,105 @@ service cloud.firestore {
 
     // Moderation history
     match /moderationHistory/{actionId} {
-      allow read: if isAdmin();
+      allow get: if isAdmin()
+        || (request.auth != null
+            && resource.data.targetUserId == request.auth.uid
+            && resource.data.action == 'ban'
+            && usersDoc(request.auth.uid).get('accountStatus', 'active') == 'banned'
+            && usersDoc(request.auth.uid).get('lastStatusActionId', '') == actionId);
+
+      allow list: if isAdmin();
 
       allow create: if isAdmin()
         && validModerationAction(actionId);
 
       allow update, delete: if false;
     }
+
+    match /contentReports/{reportId} {
+
+  allow read: if isAdmin();
+
+  allow create: if signedIn()
+    && isAccountActive(request.auth.uid)
+    && request.resource.data.keys().hasAll([
+      'postId', 'reporterId', 'authorId',
+      'reason', 'details', 'status', 'createdAt'
+    ])
+    && request.resource.data.keys().hasOnly([
+      'postId', 'reporterId', 'authorId',
+      'reason', 'details', 'status', 'createdAt'
+    ])
+    && request.resource.data.postId is string
+    && request.resource.data.postId.size() > 0
+    && request.resource.data.reporterId == request.auth.uid
+    && reportId == request.resource.data.postId
+        + '_' + request.auth.uid
+    && exists(
+      /databases/$(database)/documents/posts/$(request.resource.data.postId)
+    )
+    && request.resource.data.authorId ==
+      get(
+        /databases/$(database)/documents/posts/$(request.resource.data.postId)
+      ).data.userId
+    && request.resource.data.authorId != request.auth.uid
+    && request.resource.data.reason in [
+      'Inappropriate content',
+      'Harassment or bullying',
+      'Spam or misleading content',
+      'Inaccurate species identification'
+    ]
+    && request.resource.data.details is string
+    && request.resource.data.details.size() <= 300
+    && request.resource.data.status == 'pending'
+    && request.resource.data.createdAt == request.time;
+
+    function validPhotoRemovalResolution() {
+    let path = /databases/$(database)/documents/posts/$(resource.data.postId);
+    let before = get(path).data;
+    let after = getAfter(path).data;
+    let data = request.resource.data;
+
+    return before.get('type', '') != 'verification'
+      && before.photoCount is int
+      && before.photoCount >= 1
+      && before.photoCount <= 5
+      && after.photoCount == before.photoCount - 1
+      && data.removedPhotoIndex is int
+      && data.removedPhotoIndex >= 0
+      && data.removedPhotoIndex < before.photoCount;
+  }
+
+  allow update: if isAdmin()
+    && resource.data.status == 'pending'
+    && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly([
+          'status',
+          'resolvedBy',
+          'resolution',
+          'resolvedAt',
+          'removedPhotoIndex'
+        ])
+    && (
+  (request.resource.data.status == 'dismissed'
+    && !('removedPhotoIndex' in request.resource.data))
+  ||
+  (request.resource.data.status == 'photo_removed'
+    && validPhotoRemovalResolution())
+  ||
+  (request.resource.data.status == 'post_removed'
+    && !('removedPhotoIndex' in request.resource.data)
+    && adminPostRemoval(resource.data.postId))
+)
+    && request.resource.data.resolvedBy == request.auth.uid
+    && request.resource.data.resolution is string
+    && request.resource.data.resolution.size() >= 1
+    && request.resource.data.resolution.size() <= 300
+    && request.resource.data.resolution.matches('(?s).*\\S.*')
+    && request.resource.data.resolvedAt == request.time;
+
+allow delete: if false;
+}
 
     // Anything not listed above is closed.
     match /{document=**} {

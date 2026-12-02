@@ -47,7 +47,7 @@ class RemoveReportedPostCommand(
             query.limit(499L).get(Source.SERVER).await().documents
         }
 
-        check(documents.size <= 498) {
+        check(documents.size <= 497) {
             "Post exceeds the supported removal size."
         }
 
@@ -64,6 +64,26 @@ class RemoveReportedPostCommand(
             documents.forEach {
                 transaction.delete(it.reference)
             }
+
+            val recipientId = requireNotNull(currentPost.getString(PostFields.USER_ID))
+            val notificationRef = db.collection(
+                NotificationFields.USERS,
+                recipientId,
+                NotificationFields.COLLECTION
+            ).document()
+
+            transaction.set(
+                notificationRef,
+                mapOf(
+                    NotificationFields.TYPE to NotificationType.POST_REMOVED.name,
+                    NotificationFields.ACTOR_ID to adminId,
+                    NotificationFields.ACTOR_NAME to "Administrator",
+                    NotificationFields.POST_ID to postId,
+                    NotificationFields.PREVIEW to resolution.trim(),
+                    NotificationFields.READ to false,
+                    NotificationFields.CREATED_AT to FieldValue.serverTimestamp()
+                )
+            )
 
             transaction.delete(postRef)
 
