@@ -139,6 +139,10 @@ class NotificationService(private val service: FirestoreService) {
 
             NotificationType.FOLLOW_REQUEST ->
                 NotificationFields.followRequestId(actorId)
+
+            NotificationType.FOLLOW_REQUEST_ACCEPTED ->
+                NotificationFields.followAcceptedId(actorId)
+
         }
 
         // Null retains the original ID format for older vote retractions.

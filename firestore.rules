@@ -94,37 +94,42 @@ service cloud.firestore {
       );
     }
 
-    function validNotification(d, notificationId, actorUid) {
-      let commentId = d.get('commentId', '');
+    function validFollowNotification(d, notificationId, actorUid, recipientUid) {
+      let followPath = /databases/$(database)/documents/follows/$(recipientUid + '_' + actorUid);
+      let publicFollowPath = /databases/$(database)/documents/follows/$(actorUid + '_' + recipientUid);
+
       return d.keys().hasOnly([
-        'type', 'actorId', 'actorName', 'actorAvatarUrl', 'postId', 'commentId', 'preview', 'read', 'createdAt'
+        'type', 'actorId', 'actorName', 'actorAvatarUrl',
+        'postId', 'commentId', 'preview', 'read', 'createdAt'
       ])
-      && d.keys().hasAll(['type', 'actorId', 'actorName', 'postId', 'preview', 'read', 'createdAt'])
-      && d.type in [
-        'POST_LIKE', 'POST_DISLIKE', 'COMMENT_LIKE',
-        'COMMENT_DISLIKE', 'POST_COMMENT', 'COMMENT_REPLY'
-      ]
+      && d.keys().hasAll([
+        'type', 'actorId', 'actorName',
+        'postId', 'preview', 'read', 'createdAt'
+      ])
       && d.actorId == actorUid
-      && d.actorName is string && d.actorName.size() <= 40
-      && d.postId is string && d.postId.size() > 0 && d.postId.size() <= 128
-      && d.preview is string && d.preview.size() <= 80
+      && actorUid != recipientUid
+      && d.actorName is string
+      && d.actorName.size() <= 40
+      && d.postId == ''
+      && d.preview == ''
       && d.read == false
       && d.createdAt == request.time
       && (!('actorAvatarUrl' in d) || d.actorAvatarUrl is string)
-      && commentId is string
+      && (!('commentId' in d) || d.commentId == null)
       && (
-        (d.type == 'POST_LIKE'
-        && validVoteNotificationId(notificationId, 'postlike_' + d.postId + '_' + actorUid))
-        || (d.type == 'POST_DISLIKE'
-        && validVoteNotificationId(notificationId, 'postdislike_' + d.postId + '_' + actorUid))
-        || (d.type == 'COMMENT_LIKE' && commentId.size() > 0
-        && validVoteNotificationId(notificationId, 'commentlike_' + commentId + '_' + actorUid))
-        || (d.type == 'COMMENT_DISLIKE' && commentId.size() > 0
-        && validVoteNotificationId(notificationId, 'commentdislike_' + commentId + '_' + actorUid))
-        || (d.type == 'POST_COMMENT' && commentId.size() > 0
-        && notificationId == 'comment_' + commentId)
-        || (d.type == 'COMMENT_REPLY' && commentId.size() > 0
-        && notificationId == 'reply_' + commentId)
+        (
+          d.type == 'FOLLOW'
+          && notificationId == 'follow_' + actorUid
+          && exists(publicFollowPath)
+          && get(/databases/$(database)/documents/users/$(recipientUid))
+            .data.get('isPrivate', false) == false
+        )
+        ||
+        (
+          d.type == 'FOLLOW_REQUEST_ACCEPTED'
+          && notificationId.matches('followaccepted_' + actorUid + '_event_.+')
+          && exists(followPath)
+        )
       );
     }
 
@@ -369,7 +374,19 @@ service cloud.firestore {
 
         allow create: if signedIn()
         && isAccountActive(request.auth.uid)
-        && validNotification(request.resource.data, notificationId, request.auth.uid);
+        && (
+          validNotification(
+            request.resource.data,
+            notificationId,
+            request.auth.uid
+          )
+          || validFollowNotification(
+            request.resource.data,
+            notificationId,
+            request.auth.uid,
+            userId
+          )
+        );
 
         allow create: if isAdmin()
         && validModerationNotification(
@@ -409,11 +426,28 @@ service cloud.firestore {
     // Feed
 
     match /posts/{postId} {
-      allow read: if signedIn();
+
+      // A post is visible if it is public, belongs to the viewer,
+      // or belongs to an account the viewer is approved to follow.
+      function canReadPost(d) {
+        return signedIn()
+        && (
+          d.get('isPublic', false) == true
+          || d.userId == request.auth.uid
+          || exists(
+            /databases/$(database)/documents/follows/$(request.auth.uid + '_' + d.userId)
+          )
+        );
+      }
+
+      allow get, list: if canReadPost(resource.data);
 
       allow create: if signedIn()
       && isAccountActive(request.auth.uid)
       && request.resource.data.userId == request.auth.uid
+      && request.resource.data.isPublic is bool
+      && request.resource.data.isPublic ==
+      !usersDoc(request.auth.uid).get('isPrivate', false)
       && (request.resource.data.get('type', '') != 'verification'
       || (request.resource.data.get('pollId', '') == postId
       && existsAfter(/databases/$(database)/documents/polls/$(postId))
@@ -464,7 +498,9 @@ service cloud.firestore {
       || adminPostRemoval(postId);
 
       match /photos/{position} {
-        allow read: if signedIn();
+        allow read: if canReadPost(
+          get(/databases/$(database)/documents/posts/$(postId)).data
+        );
 
         allow create: if signedIn()
         && isAccountActive(request.auth.uid)
@@ -513,7 +549,9 @@ service cloud.firestore {
       }
 
       match /comments/{commentId} {
-        allow read: if signedIn();
+        allow read: if canReadPost(
+          get(/databases/$(database)/documents/posts/$(postId)).data
+        );
 
         allow create: if signedIn()
         && isAccountActive(request.auth.uid)
@@ -1284,29 +1322,96 @@ service cloud.firestore {
     }
 
     // Following relationships
-    match /follows/{followId} {
-      function validFollow() {
-        let data = request.resource.data;
+
+    // Pending follow requests
+    match /followRequests/{requestId} {
+      function validRequest() {
+        let d = request.resource.data;
         return signedIn()
         && isAccountActive(request.auth.uid)
-        && data.keys().hasAll(['followerId', 'followingId', 'createdAt'])
-        && data.keys().hasOnly(['followerId', 'followingId', 'createdAt'])
-        && data.followerId == request.auth.uid
-        && data.followingId is string
-        && data.followingId != request.auth.uid
-        && followId == data.followerId + '_' + data.followingId
-        && data.createdAt == request.time
-        && exists(/databases/$(database)/documents/users/$(data.followingId));
+        && d.keys().hasAll([
+          'followerId', 'followingId', 'eventId', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'followerId', 'followingId', 'eventId', 'createdAt'
+        ])
+        && d.followerId == request.auth.uid
+        && d.followingId is string
+        && d.followingId != d.followerId
+        && requestId == d.followerId + '_' + d.followingId
+        && d.eventId is string
+        && d.eventId.size() > 0
+        && d.createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(d.followingId))
+        && usersDoc(d.followingId).get('isPrivate', false) == true;
+      }
+
+      allow get: if signedIn()
+      && (resource == null
+      || resource.data.followerId == request.auth.uid
+      || resource.data.followingId == request.auth.uid);
+
+      allow list: if signedIn()
+      && resource.data.followingId == request.auth.uid;
+
+      allow create: if validRequest();
+      allow update: if false;
+
+      allow delete: if signedIn()
+      && (resource.data.followerId == request.auth.uid
+      || resource.data.followingId == request.auth.uid);
+    }
+
+    // Approved follow relationships
+    match /follows/{followId} {
+      function validFollowData() {
+        let d = request.resource.data;
+        return signedIn()
+        && d.keys().hasAll([
+          'followerId', 'followingId', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'followerId', 'followingId', 'createdAt'
+        ])
+        && d.followerId is string
+        && d.followingId is string
+        && d.followerId != d.followingId
+        && followId == d.followerId + '_' + d.followingId
+        && d.createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(d.followingId));
+      }
+
+      function approvedRequest() {
+        let d = request.resource.data;
+        let path = /databases/$(database)/documents/followRequests/$(followId);
+
+        return request.auth.uid == d.followingId
+        && exists(path)
+        && get(path).data.followerId == d.followerId
+        && get(path).data.followingId == d.followingId
+        && !existsAfter(path);
       }
 
       allow read: if signedIn();
-      allow create: if validFollow();
 
-      allow update: if validFollow()
-      && resource.data.followerId == request.auth.uid
-      && resource.data.followingId == request.resource.data.followingId;
+      allow create: if validFollowData()
+      && (
+        (
+          request.auth.uid == request.resource.data.followerId
+          && isAccountActive(request.auth.uid)
+          && usersDoc(request.resource.data.followingId)
+            .get('isPrivate', false) == false
+        )
+        || approvedRequest()
+      );
 
-      allow delete: if isUser(resource.data.followerId);
+      allow update: if false;
+
+      allow delete: if signedIn()
+      && (
+        resource.data.followerId == request.auth.uid
+        || resource.data.followingId == request.auth.uid
+      );
     }
 
     // Private account moderation

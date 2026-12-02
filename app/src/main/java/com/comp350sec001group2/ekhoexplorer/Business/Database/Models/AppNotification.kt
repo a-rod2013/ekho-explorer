@@ -28,6 +28,9 @@ enum class NotificationType {
     /** Someone requested to follow the user's private account. */
     FOLLOW_REQUEST,
 
+    /** Someone accepted the user's follow request. */
+    FOLLOW_REQUEST_ACCEPTED,
+
 }
 
 
@@ -50,6 +53,7 @@ data class AppNotification(
 object NotificationFields {
     const val USERS = "users"
     const val COLLECTION = "notifications"
+    fun followAcceptedId(actorId: String) = "followaccepted_$actorId"
     const val TYPE = "type"
     const val ACTOR_ID = "actorId"
     const val ACTOR_NAME = "actorName"

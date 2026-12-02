@@ -1,6 +1,7 @@
 
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingIdsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreService
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.SetFollowCommand
@@ -69,9 +70,9 @@ class FollowRepository(
         return eventId
     }
 
-    // Accepts the selected request and removes its notification atomically.
     suspend fun approveFollowRequest(requesterId: String, eventId: String) {
         val me = EhkoCache.activeUser
+
         require(me.isSignedIn)
         require(requesterId.isNotBlank())
         require(eventId.isNotBlank())
@@ -85,7 +86,15 @@ class FollowRepository(
                 approve = true
             )
         )
+
+        // Notify the requester after their request is approved.
+        notifications.send(
+            type = NotificationType.FOLLOW_REQUEST_ACCEPTED,
+            recipientId = requesterId,
+            eventId = eventId
+        )
     }
+
 
     // Declines the selected request and removes its notification atomically.
     suspend fun rejectFollowRequest(requesterId: String, eventId: String) {
@@ -174,6 +183,17 @@ class FollowRepository(
 
         return service.execute(
             GetIncomingFollowRequestsQuery(me.userId)
+        )
+    }
+
+    // Returns the IDs of accounts the signed-in user follows.
+    suspend fun getFollowingIds(): List<String> {
+        val me = EhkoCache.activeUser
+
+        require(me.isSignedIn)
+
+        return service.execute(
+            GetFollowingIdsQuery(me.userId)
         )
     }
 

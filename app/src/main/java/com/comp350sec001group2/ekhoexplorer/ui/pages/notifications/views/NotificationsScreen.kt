@@ -66,7 +66,8 @@ fun NotificationsScreen(
 
             // Navigate based on the type of notification.
             when (notification.type) {
-                NotificationType.FOLLOW -> {
+                NotificationType.FOLLOW,
+                NotificationType.FOLLOW_REQUEST_ACCEPTED -> {
                     if (notification.actorId.isNotBlank()) {
                         onOpenUserProfile(notification.actorId)
                     }

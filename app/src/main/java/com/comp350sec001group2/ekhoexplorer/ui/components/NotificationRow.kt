@@ -74,6 +74,7 @@ private fun NotificationType.message(): String = when (this) {
     NotificationType.COMMENT_REPLY -> "replied to your comment"
     NotificationType.FOLLOW -> "started following you"
     NotificationType.FOLLOW_REQUEST -> "requested to follow you"
+    NotificationType.FOLLOW_REQUEST_ACCEPTED -> "accepted your follow request"
 }
 
 
