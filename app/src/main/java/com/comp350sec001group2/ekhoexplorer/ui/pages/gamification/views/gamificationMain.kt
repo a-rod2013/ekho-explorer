@@ -46,12 +46,42 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.slotMach
 import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.tokens.TokenDetails
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.text.style.TextAlign
 
 @Composable
 fun GamificationMain(
     modifier: Modifier = Modifier,
     onSpin: () -> Unit = {},
 ) {
+    val isOnline = rememberIsOnline()
+
+    if (!isOnline) {
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "A network connection is required to play games.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        return
+    }
+
     val app = LocalContext.current.applicationContext as EkhoApp
 
     val factory = remember(app) {
@@ -301,4 +331,46 @@ private fun GamificationPreviewContent() {
             )
         },
     )
+}
+
+@Composable
+private fun rememberIsOnline(): Boolean {
+    val context = LocalContext.current.applicationContext
+    val manager = remember(context) {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+
+    val online by produceState(initialValue = false, manager) {
+        fun hasInternet(capabilities: NetworkCapabilities?): Boolean =
+            capabilities?.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET
+            ) == true && capabilities.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED
+            )
+
+        value = hasInternet(
+            manager.getNetworkCapabilities(manager.activeNetwork)
+        )
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(
+                network: Network,
+                capabilities: NetworkCapabilities,
+            ) {
+                value = hasInternet(capabilities)
+            }
+
+            override fun onLost(network: Network) {
+                value = false
+            }
+        }
+
+        manager.registerDefaultNetworkCallback(callback)
+
+        awaitDispose {
+            manager.unregisterNetworkCallback(callback)
+        }
+    }
+
+    return online
 }
