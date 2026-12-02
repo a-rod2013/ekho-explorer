@@ -1,5 +1,15 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.views
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -33,6 +43,8 @@ import com.comp350sec001group2.ekhoexplorer.ui.theme.EkhoExplorerTheme
 @Composable
 fun NotificationsScreen(
     onBack: () -> Unit,
+    onOpenFollowRequests: () -> Unit,
+    onOpenUserProfile: (String) -> Unit,
     viewModel: NotificationsViewModel = viewModel(factory = notificationsViewModelFactory),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -43,10 +55,36 @@ fun NotificationsScreen(
     NotificationsScreenContent(
         uiState = uiState,
         onBack = onBack,
+        onOpenFollowRequests = onOpenFollowRequests,
+
         onNotificationClick = { notification ->
-            if (!notification.isRead) viewModel.onMarkRead(notification.id)
-            openPostId = notification.postId
+
+            // Mark the notification as read when opened.
+            if (!notification.isRead) {
+                viewModel.onMarkRead(notification.id)
+            }
+
+            // Navigate based on the type of notification.
+            when (notification.type) {
+                NotificationType.FOLLOW -> {
+                    if (notification.actorId.isNotBlank()) {
+                        onOpenUserProfile(notification.actorId)
+                    }
+                }
+
+                NotificationType.FOLLOW_REQUEST -> {
+                    onOpenFollowRequests()
+                }
+
+                // Existing post-related notifications.
+                else -> {
+                    if (notification.postId.isNotBlank()) {
+                        openPostId = notification.postId
+                    }
+                }
+            }
         },
+
         onMarkAllRead = viewModel::onMarkAllRead
     )
 
@@ -63,6 +101,7 @@ fun NotificationsScreenContent(
     uiState: NotificationsUIState,
     onBack: () -> Unit,
     onNotificationClick: (AppNotification) -> Unit,
+    onOpenFollowRequests: () -> Unit,
     onMarkAllRead: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -76,6 +115,45 @@ fun NotificationsScreenContent(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         ) { padding ->
         LazyColumn(modifier = Modifier.padding(padding).fillMaxSize()) {
+
+            // Entry point for reviewing incoming follow requests.
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenFollowRequests)
+                        .padding(
+                            horizontal = AppStyle.dimens.lg,
+                            vertical = AppStyle.dimens.md
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppStyle.dimens.md)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PersonAdd,
+                        contentDescription = null,
+                        tint = AppStyle.colors.textSecondary
+                    )
+
+                    Text(
+                        text = "Follow requests",
+                        modifier = Modifier.weight(1f),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                        color = AppStyle.colors.textPrimary
+                    )
+
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = AppStyle.colors.textSecondary
+                    )
+                }
+
+                HorizontalDivider(
+                    color = AppStyle.colors.divider
+                )
+            }
+
             if (!uiState.notificationsEnabled) {
                 item { InfoMessage("Notifications are off. Enable them in Settings to see likes and comments.") }
             } else if (uiState.notifications.isEmpty()) {
@@ -102,6 +180,7 @@ private fun NotificationsScreenPreview() {
             ),
             onBack = {},
             onNotificationClick = {},
+            onOpenFollowRequests = {},
             onMarkAllRead = {}
         )
     }

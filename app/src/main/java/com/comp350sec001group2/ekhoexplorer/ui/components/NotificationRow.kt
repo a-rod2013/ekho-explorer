@@ -72,6 +72,8 @@ private fun NotificationType.message(): String = when (this) {
     NotificationType.COMMENT_DISLIKE -> "disliked your comment"
     NotificationType.POST_COMMENT -> "commented on your post"
     NotificationType.COMMENT_REPLY -> "replied to your comment"
+    NotificationType.FOLLOW -> "started following you"
+    NotificationType.FOLLOW_REQUEST -> "requested to follow you"
 }
 
 

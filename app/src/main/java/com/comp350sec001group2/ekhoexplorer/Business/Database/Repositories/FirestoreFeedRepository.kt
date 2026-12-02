@@ -1,6 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
 
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserProfileQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Batches.AddFeedPostWithPhotosBatch
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.AddFeedPostCommand
@@ -123,21 +124,64 @@ class FirestoreFeedRepository(
         }
     }
 
-    // Add a post, then reload so it appears at the top.
-    override suspend fun addPost(caption: String, imageUrls: List<String>, photos: List<EncodedPhoto>) {
+
+    // Add a post using the current account's privacy setting.
+    override suspend fun addPost(
+        caption: String,
+        imageUrls: List<String>,
+        photos: List<EncodedPhoto>
+    ) {
         val user = EhkoCache.activeUser
+
+        require(user.isSignedIn)
+
+        // Retrieve the latest account privacy setting from Firestore.
+        val profile = service.execute(
+            GetUserProfileQuery(user.userId)
+        ) ?: throw FirestoreException(
+            FirestoreErrorKind.INVALID_ARGUMENT,
+            "User profile not found"
+        )
+
+        // Posts from private accounts are not public.
+        val isPublic = !profile.isPrivate
+
         if (photos.isEmpty()) {
-            service.execute(AddFeedPostCommand(user.userId, user.userName, user.avatarUrl, imageUrls, caption))
+            service.execute(
+                AddFeedPostCommand(
+                    userId = user.userId,
+                    username = user.userName,
+                    avatarUrl = user.avatarUrl,
+                    imageUrls = imageUrls,
+                    caption = caption,
+                    isPublic = isPublic
+                )
+            )
         } else {
             if (imageUrls.isNotEmpty()) {
-                throw FirestoreException(FirestoreErrorKind.INVALID_ARGUMENT, "A post uses image URLs or stored photos, not both")
+                throw FirestoreException(
+                    FirestoreErrorKind.INVALID_ARGUMENT,
+                    "A post uses image URLs or stored photos, not both"
+                )
             }
+
             service.execute(
-                AddFeedPostWithPhotosBatch(FirestoreIds.newId(), user.userId, user.userName, user.avatarUrl, caption, photos),
+                AddFeedPostWithPhotosBatch(
+                    postId = FirestoreIds.newId(),
+                    userId = user.userId,
+                    username = user.userName,
+                    avatarUrl = user.avatarUrl,
+                    caption = caption,
+                    photos = photos,
+                    isPublic = isPublic
+                )
             )
         }
+
+        // Reload the feed after publishing.
         refresh()
     }
+
 
     // Delete in the database first, then drop it from the screen.
     override suspend fun deletePost(postId: String) {

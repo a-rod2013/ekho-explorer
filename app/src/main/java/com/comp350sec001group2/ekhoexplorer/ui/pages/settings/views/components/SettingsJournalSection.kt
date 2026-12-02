@@ -18,7 +18,11 @@ import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 
 @Composable
 fun SettingsJournalSection(
-    journal: JournalMenuSettings
+    journal: JournalMenuSettings,
+    accountPrivate: Boolean,
+    isSavingAccountPrivacy: Boolean,
+    onAccountPrivacyChange: (Boolean) -> Unit,
+    accountPrivacyError: String? = null
 ) {
     var showClearPinsConfirmation by remember {
         mutableStateOf(false)
@@ -32,6 +36,25 @@ fun SettingsJournalSection(
     )
 
     SettingsSectionTitle("Journal & Privacy")
+
+
+    // Controls whether the user's account is public or private
+    SettingsToggleItem(
+        title = "Private account",
+        description = "Require approval before people can follow you and view your profile",
+        checked = accountPrivate,
+        onCheckedChange = onAccountPrivacyChange,
+        enabled = !isSavingAccountPrivacy
+    )
+
+    // Displays an error if the account privacy update fails
+    accountPrivacyError?.let { message ->
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
 
     // Controls journal visibility using the existing privacy preference.
     SettingsToggleItem(

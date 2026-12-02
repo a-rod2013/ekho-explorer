@@ -63,6 +63,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Settings.SharedPrefsSetting
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserProfileQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfile
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.UpdateUserBioCommand
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.UpdateAccountPrivacyCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
 import com.comp350sec001group2.ekhoexplorer.Business.Gamification.GamificationRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FollowRepository
@@ -89,6 +90,10 @@ class AppContainer(
 
     suspend fun updateUserBio(userId: String, bio: String) {
         service.execute(UpdateUserBioCommand(userId, bio))
+    }
+
+    suspend fun updateAccountPrivacy(userId: String, isPrivate: Boolean) {
+        service.execute(UpdateAccountPrivacyCommand(userId, isPrivate))
     }
 
     suspend fun getUserPosts(userId: String): List<Post> {
@@ -166,7 +171,10 @@ class AppContainer(
 
     val userRelationsRepository: UserRelationsRepository = FirestoreUserRelationsRepository(service)
 
-    val followRepository = FollowRepository(service)
+    val followRepository = FollowRepository(
+        service = service,
+        notifications = notificationService
+    )
 
     val trailRepository: TrailRepository = FirestoreTrailRepository(service, byteCache)
 

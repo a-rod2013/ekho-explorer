@@ -10,6 +10,7 @@ data class UserProfile(
     val bio: String = "",
     val createdAt: Date? = null,
     val permission: String = "user",
+    val isPrivate: Boolean = false,
 )
 
 object UserProfileFields {
@@ -20,6 +21,7 @@ object UserProfileFields {
 
     const val BIO = "bio"
     const val PERMISSION = "permission"
+    const val IS_PRIVATE = "isPrivate"
 }
 
 object UserProfileMapper : DocumentReader<UserProfile> {
@@ -29,5 +31,6 @@ object UserProfileMapper : DocumentReader<UserProfile> {
         bio = doc.stringOrNull(UserProfileFields.BIO) ?: "",
         createdAt = doc.dateOrNull(UserProfileFields.CREATED_AT),
         permission = doc.stringOrNull(UserProfileFields.PERMISSION) ?: "user",
+        isPrivate = doc.booleanOrNull(UserProfileFields.IS_PRIVATE) ?: false
     )
 }

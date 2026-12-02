@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.navigation.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.views.FollowRequestsScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.ThemeSettingsScreen
 import com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings
 import androidx.compose.material.icons.filled.Settings
@@ -219,6 +220,7 @@ private fun AppNavHost(
                         Screen.Map.destination -> "Map"
                         Screen.Feed.destination -> "Feed"
                         Screen.Notifications.destination -> "Notifications"
+                        Screen.FollowRequests.destination -> "Follow requests"
                         Screen.Activity.destination -> "Activity"
                         Screen.AllTrails.destination -> "All Trails"
                         Screen.TrailDetail.destination -> "Trail Details"
@@ -239,6 +241,7 @@ private fun AppNavHost(
                         currentDestination == Screen.JournalCard.destination ||
                         currentDestination == Screen.JournalNew.destination ||
                         currentDestination == Screen.Notifications.destination ||
+                        currentDestination == Screen.FollowRequests.destination ||
                         currentDestination == Screen.SpeciesDetails.destination ||
                         currentDestination == Screen.AllTrails.destination ||
                         currentDestination == Screen.TrailDetail.destination ||
@@ -511,8 +514,29 @@ private fun AppNavHost(
                     NotificationsScreen(
                         onBack = {
                             navController.popBackStack()
+                        },
+                        onOpenFollowRequests = {
+                            navController.navigate(Screen.FollowRequests.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenUserProfile = { userId ->
+                            if (userId == EhkoCache.activeUser.userId) {
+                                navController.navigate(Screen.Profile.destination) {
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navController.navigate(Screen.UserProfile.route(userId)) {
+                                    launchSingleTop = true
+                                }
+                            }
                         }
                     )
+                }
+
+                // Displays incoming follow requests.
+                composable(Screen.FollowRequests.destination) {
+                    FollowRequestsScreen()
                 }
 
                 // Camera
@@ -573,14 +597,22 @@ private fun AppNavHost(
                             onClearPins = privacyViewModel::onClearPins,
                             onMessageShown = privacyViewModel::onMessageShown
                         ),
+
                         username = profileUiState.username,
+
                         onOpenTheme = {
                             navController.navigate(Screen.ThemeSettings.destination) {
                                 launchSingleTop = true
                             }
                         },
+
                         notificationEnabled = notificationsState.notificationsEnabled,
                         onNotificationEnabledChange = notificationsViewModel::onSetEnabled,
+
+                        accountPrivate = profileUiState.isPrivate,
+                        isSavingAccountPrivacy = profileUiState.isSavingPrivacy,
+                        onAccountPrivacyChange = profileViewModel::setAccountPrivacy,
+                        accountPrivacyError = profileUiState.privacyErrorMessage,
 
                         onChangePassword = {
                             navController.navigate(Screen.ChangePassword.destination) {

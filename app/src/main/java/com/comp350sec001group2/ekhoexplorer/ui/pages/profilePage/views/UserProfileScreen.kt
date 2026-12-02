@@ -306,18 +306,39 @@ fun UserProfileScreenContent(
                             .padding(horizontal = AppStyle.dimens.lg)
                             .padding(top = AppStyle.dimens.md)
                     ) {
+
+                        // Check whether the follow relationship has finished loading.
+                        val relationshipLoaded =
+                            uiState.isFollowing != null &&
+                                uiState.isFollowRequestPending != null
+
+                        // Display Following for approved followers.
                         if (uiState.isFollowing == true) {
                             OutlinedButton(
                                 onClick = onToggleFollow,
-                                enabled = !uiState.isUpdatingFollow,
+                                enabled = relationshipLoaded &&
+                                    !uiState.isUpdatingFollow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Following")
                             }
+
+                            // Display Requested while waiting for approval.
+                        } else if (uiState.isFollowRequestPending == true) {
+                            OutlinedButton(
+                                onClick = onToggleFollow,
+                                enabled = relationshipLoaded &&
+                                    !uiState.isUpdatingFollow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Requested")
+                            }
+
+                            // Display Follow if no relationship exists.
                         } else {
                             Button(
                                 onClick = onToggleFollow,
-                                enabled = uiState.isFollowing != null &&
+                                enabled = relationshipLoaded &&
                                     !uiState.isUpdatingFollow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -325,6 +346,7 @@ fun UserProfileScreenContent(
                             }
                         }
 
+                        // Display errors from follow-related operations.
                         uiState.followErrorMessage?.let { message ->
                             Text(
                                 text = message,
@@ -335,6 +357,7 @@ fun UserProfileScreenContent(
                     }
                 }
             }
+
 
             // Read-only Bio
             item(span = { GridItemSpan(3) }) {
@@ -358,21 +381,58 @@ fun UserProfileScreenContent(
                 }
             }
 
-            // Post divider
+
+            // Separate the profile information from the posts.
             item(span = { GridItemSpan(3) }) {
                 HorizontalDivider(color = AppStyle.colors.divider)
             }
 
-            // User's post thumbnails
-            items(
-                items = uiState.posts,
-                key = { post -> post.id }
-            ) { post ->
-                UserProfilePostThumbnail(
-                    post = post,
-                    onClick = { onPostClick(post) }
-                )
+            // Determine whether the viewer can see the user's posts.
+            val canViewPosts =
+                !uiState.targetAccountPrivate ||
+                    uiState.isFollowing == true
+
+            if (!canViewPosts) {
+
+                // Display a private-account message instead of post thumbnails.
+                item(span = { GridItemSpan(3) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AppStyle.dimens.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "This Account is Private",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AppStyle.colors.textPrimary
+                        )
+
+                        Text(
+                            text = "Follow this account to see their posts.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppStyle.colors.textSecondary,
+                            modifier = Modifier.padding(
+                                top = AppStyle.dimens.sm
+                            )
+                        )
+                    }
+                }
+
+            } else {
+
+                // Display posts for public accounts and approved followers.
+                items(
+                    items = uiState.posts,
+                    key = { post -> post.id }
+                ) { post ->
+                    UserProfilePostThumbnail(
+                        post = post,
+                        onClick = { onPostClick(post) }
+                    )
+                }
             }
+
 
             if (uiState.isLoadingPosts) {
                 item(span = { GridItemSpan(3) }) {

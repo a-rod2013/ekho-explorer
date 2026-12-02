@@ -110,6 +110,11 @@ sealed class Screen(
         title = "Notifications"
     )
 
+    data object FollowRequests : Screen(
+        destination = "follow_requests",
+        title = "Follow requests"
+    )
+
     // Feed post creation
     data object NewPost : Screen(
         destination = "newPost?caption={caption}",

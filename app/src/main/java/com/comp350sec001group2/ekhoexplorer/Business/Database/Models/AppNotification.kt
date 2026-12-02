@@ -21,6 +21,13 @@ enum class NotificationType {
 
     /** Someone replied to a comment the user made. */
     COMMENT_REPLY,
+
+    /** Someone started following the user's account, */
+    FOLLOW,
+
+    /** Someone requested to follow the user's private account. */
+    FOLLOW_REQUEST,
+
 }
 
 
@@ -65,6 +72,9 @@ object NotificationFields {
     fun commentDislikeId(commentId: String, actorId: String) = "commentdislike_${commentId}_$actorId"
     fun postCommentId(commentId: String) = "comment_$commentId"
     fun commentReplyId(commentId: String) = "reply_$commentId"
+    fun followId(actorId: String) = "follow_$actorId"
+    fun followRequestId(actorId: String) = "followrequest_$actorId"
+
 
     /** Avoid ambiguous combined IDs. */
     fun eventReceiptId(recipientId: String, notificationId: String) = "${recipientId.length}_${recipientId}_$notificationId"

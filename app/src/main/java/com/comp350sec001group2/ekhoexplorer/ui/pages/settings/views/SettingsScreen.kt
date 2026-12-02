@@ -57,7 +57,11 @@ fun SettingsScreen(
     onRequestUsernameChange: () -> Unit,
     onSignOut: () -> Unit,
     notificationEnabled: Boolean,
-    onNotificationEnabledChange: (Boolean) -> Unit
+    onNotificationEnabledChange: (Boolean) -> Unit,
+    accountPrivate: Boolean,
+    isSavingAccountPrivacy: Boolean,
+    onAccountPrivacyChange: (Boolean) -> Unit,
+    accountPrivacyError: String? = null
 ) {
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -162,7 +166,11 @@ fun SettingsScreen(
 
             // Privacy Options
             SettingsJournalSection(
-                journal = journal
+                journal = journal,
+                accountPrivate = accountPrivate,
+                isSavingAccountPrivacy = isSavingAccountPrivacy,
+                onAccountPrivacyChange = onAccountPrivacyChange,
+                accountPrivacyError = accountPrivacyError
             )
 
             // About the application
