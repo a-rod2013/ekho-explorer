@@ -24,6 +24,7 @@ data class NotificationsUIState(
     val notifications: List<AppNotification> = emptyList(),
     val notificationsEnabled: Boolean = true,
     val error: FirestoreErrorKind? = null,
+    val unreadFollowRequestCount: Int = 0,
 ) {
     val unreadCount: Int get() = notifications.count { !it.isRead }
 }
@@ -36,11 +37,17 @@ class NotificationsViewModel(
     private val error = MutableStateFlow<FirestoreErrorKind?>(null)
 
     val uiState: StateFlow<NotificationsUIState> =
-        combine(repository.notifications, EhkoCache.activeUserFlow, error) { items, user, e ->
+        combine(
+            repository.notifications,
+            repository.unreadFollowRequestCount,
+            EhkoCache.activeUserFlow,
+            error,
+        ) { items, unreadRequestCount, user, e ->
             NotificationsUIState(
                 notifications = items,
                 notificationsEnabled = user.settings.notificationsEnabled,
                 error = e,
+                unreadFollowRequestCount = unreadRequestCount,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotificationsUIState())
 

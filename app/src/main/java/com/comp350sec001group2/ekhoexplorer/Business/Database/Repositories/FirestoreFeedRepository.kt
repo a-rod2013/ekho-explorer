@@ -1,6 +1,9 @@
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
 
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingIdsQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowedPrivatePostsQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserProfileQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Batches.AddFeedPostWithPhotosBatch
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.AddFeedPostCommand
@@ -41,35 +44,118 @@ class FirestoreFeedRepository(
 
     private val pager = Pager { cursor -> service.execute(GetFeedPageQuery(PAGE_SIZE, cursor)) }
 
+    // Each followed private account has its own paging cursor.
+    private val privatePagers = mutableMapOf<String, Pager<Post>>()
+    private var feedSourcesReady = false
+
+    private suspend fun prepareFeedSources() {
+        if (feedSourcesReady) return
+
+        val user = EhkoCache.activeUser
+        if (!user.isSignedIn) return
+
+        val followingIds = service.execute(
+            GetFollowingIdsQuery(user.userId)
+        )
+
+        // Include the current user's private posts as well.
+        val privateAuthors = (followingIds + user.userId).distinct()
+
+        privatePagers.clear()
+
+        for (authorId in privateAuthors) {
+            privatePagers[authorId] = Pager { cursor ->
+                service.execute(
+                    GetFollowedPrivatePostsQuery(
+                        authorId = authorId,
+                        pageSize = PAGE_SIZE,
+                        after = cursor
+                    )
+                )
+            }
+        }
+        feedSourcesReady = true
+    }
+
     // Get posts: load the next page, then mark which ones I have voted on.
     override suspend fun loadMore() {
         loadNextPage()
         keepLoadingWhileFeedLooksEmpty()
     }
 
-    // Get posts: load the next page, then mark which ones I have voted on.
     private suspend fun loadNextPage() {
-        val page = pager.loadNext()
-        if (page.isEmpty()) return
-        val fresh = withMyVotes(page)
+        prepareFeedSources()
+
+        val newPosts = mutableListOf<Post>()
+
+        // Load the next public page.
+        if (pager.hasMore) {
+            newPosts += pager.loadNext()
+        }
+
+        // Load the next page from each approved followed account.
+        for (privatePager in privatePagers.values) {
+            if (privatePager.hasMore) {
+                newPosts += privatePager.loadNext()
+            }
+        }
+
+        if (newPosts.isEmpty()) return
+
+        val fresh = withMyVotes(newPosts.distinctBy { it.id })
+
         state.update { current ->
-            val known = current.mapTo(HashSet()) { it.id }
-            current + fresh.filter { it.id !in known }
+            (current + fresh)
+                .distinctBy { it.id }
+                .sortedWith(
+                    compareByDescending<Post> { it.createdAtMillis }
+                        .thenByDescending { it.id }
+                )
         }
     }
 
-    // Reload the first page. The old list stays on screen until the new one arrives.
     override suspend fun refresh() {
         pager.reset()
-        state.value = withMyVotes(pager.loadNext())
+        privatePagers.clear()
+        feedSourcesReady = false
+
+        // Prepare new results before replacing the visible feed.
+        prepareFeedSources()
+
+        val newPosts = mutableListOf<Post>()
+
+        if (pager.hasMore) {
+            newPosts += pager.loadNext()
+        }
+
+        for (privatePager in privatePagers.values) {
+            if (privatePager.hasMore) {
+                newPosts += privatePager.loadNext()
+            }
+        }
+
+        state.value = withMyVotes(
+            newPosts
+                .distinctBy { it.id }
+                .sortedWith(
+                    compareByDescending<Post> { it.createdAtMillis }
+                        .thenByDescending { it.id }
+                )
+        )
+
         keepLoadingWhileFeedLooksEmpty()
     }
+
 
     // If every loaded post is from a hidden or blocked account, look further before the screen
     // says there are no posts. Gives up after a few pages.
     private suspend fun keepLoadingWhileFeedLooksEmpty() {
         var extraPages = 0
-        while (pager.hasMore && extraPages < MAX_EXTRA_PAGES && isVisibleFeedEmpty()) {
+        while (
+            (pager.hasMore || privatePagers.values.any { it.hasMore }) &&
+            extraPages < MAX_EXTRA_PAGES &&
+            isVisibleFeedEmpty()
+        ) {
             loadNextPage()
             extraPages++
         }
@@ -123,21 +209,64 @@ class FirestoreFeedRepository(
         }
     }
 
-    // Add a post, then reload so it appears at the top.
-    override suspend fun addPost(caption: String, imageUrls: List<String>, photos: List<EncodedPhoto>) {
+
+    // Add a post using the current account's privacy setting.
+    override suspend fun addPost(
+        caption: String,
+        imageUrls: List<String>,
+        photos: List<EncodedPhoto>
+    ) {
         val user = EhkoCache.activeUser
+
+        require(user.isSignedIn)
+
+        // Retrieve the latest account privacy setting from Firestore.
+        val profile = service.execute(
+            GetUserProfileQuery(user.userId)
+        ) ?: throw FirestoreException(
+            FirestoreErrorKind.INVALID_ARGUMENT,
+            "User profile not found"
+        )
+
+        // Posts from private accounts are not public.
+        val isPublic = !profile.isPrivate
+
         if (photos.isEmpty()) {
-            service.execute(AddFeedPostCommand(user.userId, user.userName, user.avatarUrl, imageUrls, caption))
+            service.execute(
+                AddFeedPostCommand(
+                    userId = user.userId,
+                    username = user.userName,
+                    avatarUrl = user.avatarUrl,
+                    imageUrls = imageUrls,
+                    caption = caption,
+                    isPublic = isPublic
+                )
+            )
         } else {
             if (imageUrls.isNotEmpty()) {
-                throw FirestoreException(FirestoreErrorKind.INVALID_ARGUMENT, "A post uses image URLs or stored photos, not both")
+                throw FirestoreException(
+                    FirestoreErrorKind.INVALID_ARGUMENT,
+                    "A post uses image URLs or stored photos, not both"
+                )
             }
+
             service.execute(
-                AddFeedPostWithPhotosBatch(FirestoreIds.newId(), user.userId, user.userName, user.avatarUrl, caption, photos),
+                AddFeedPostWithPhotosBatch(
+                    postId = FirestoreIds.newId(),
+                    userId = user.userId,
+                    username = user.userName,
+                    avatarUrl = user.avatarUrl,
+                    caption = caption,
+                    photos = photos,
+                    isPublic = isPublic
+                )
             )
         }
+
+        // Reload the feed after publishing.
         refresh()
     }
+
 
     // Delete in the database first, then drop it from the screen.
     override suspend fun deletePost(postId: String) {
@@ -148,6 +277,8 @@ class FirestoreFeedRepository(
 
     override suspend fun clear() {
         pager.reset()
+        privatePagers.clear()
+        feedSourcesReady = false
         state.value = emptyList()
     }
 

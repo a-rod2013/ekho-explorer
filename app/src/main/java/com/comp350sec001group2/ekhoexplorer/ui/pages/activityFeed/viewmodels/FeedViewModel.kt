@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
@@ -30,9 +31,9 @@ class FeedViewModel(
     val photos: PhotoLoader = NoPhotoLoader,
 ) : ViewModel() {
 
-    /** Unread notifications, for the bell badge. */
+    /** Unread regular notifications plus pending follow requests, for the bell badge. */
     val unreadNotifications: StateFlow<Int> =
-        notifications.unreadCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+        notifications.badgeCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     private val query = MutableStateFlow("")
     private val error = MutableStateFlow<FirestoreErrorKind?>(null)
@@ -91,6 +92,7 @@ class FeedViewModel(
                 block()
                 error.value = null
             } catch (e: FirestoreException) {
+                Log.e("FeedDebug", "Feed operation failed: ${e.kind}", e)
                 error.value = e.kind
             }
         }

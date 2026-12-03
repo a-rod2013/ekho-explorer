@@ -3,6 +3,13 @@ package com.comp350sec001group2.ekhoexplorer.ui.navigation.views
 import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminDashboardScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminReportsScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminModerationHistoryScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.views.FollowRequestsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.ThemeSettingsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import com.comp350sec001group2.ekhoexplorer.ui.theme.ThemeMode
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -83,10 +90,15 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminUserMa
 import androidx.compose.foundation.layout.Column
 import com.comp350sec001group2.ekhoexplorer.ui.components.AccountSuspensionBanner
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.SettingsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 
 
 @Composable
 fun AppNavigation(
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     sessionViewModel: SessionViewModel = viewModel(factory = sessionViewModelFactory),
 ) {
     val authState by sessionViewModel.authState.collectAsStateWithLifecycle()
@@ -123,7 +135,9 @@ fun AppNavigation(
     } else {
         AppNavHost(
             authState = authState,
-            onSignOut = sessionViewModel::signOut
+            onSignOut = sessionViewModel::signOut,
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange
         )
     }
 }
@@ -131,7 +145,9 @@ fun AppNavigation(
 @Composable
 private fun AppNavHost(
     authState: AuthState,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit
 ) {
     val navController = rememberNavController()
 
@@ -209,39 +225,25 @@ private fun AppNavHost(
                             launchSingleTop = true
                         }
                     },
-                    accountMenu = if (currentDestination == Screen.Profile.destination) {
-                        {
-                            AccountMenu(
-                                username = profileUiState.username,
-                                onSignOut = onSignOut,
-
-                                onAdminDashboard = if (activeUser.isSignedIn && activeUser.isAdmin) {
-                                    {
-                                        navController.navigate(Screen.AdminDashboard.destination)
+                        accountMenu = if (currentDestination == Screen.Profile.destination) {
+                            {
+                                IconButton(
+                                    onClick = {
+                                        navController.navigate(Screen.Settings.destination) {
+                                            launchSingleTop = true
+                                        }
                                     }
-                                } else {
-                                    null
-                                },
-
-                                onChangePassword = {
-                                    navController.navigate(Screen.ChangePassword.destination)
-                                },
-                                onRequestUsernameChange = {
-                                    navController.navigate(Screen.UsernameChange.destination)
-                                },
-                                journal = com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings(
-                                    journalPrivate = privacyState.journalPrivate,
-                                    busy = privacyState.busy,
-                                    message = privacyState.message,
-                                    onSetPrivate = privacyViewModel::onSetPrivate,
-                                    onClearPins = privacyViewModel::onClearPins,
-                                    onMessageShown = privacyViewModel::onMessageShown,
-                                )
-                            )
-                        }
-                    } else {
-                        null
-                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = "Open settings",
+                                        tint = AppStyle.colors.textSecondary
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
 
                     onSearchClick = {
                         when (currentDestination) {
@@ -279,20 +281,28 @@ private fun AppNavHost(
                         Screen.Map.destination -> "Map"
                         Screen.Feed.destination -> "Feed"
                         Screen.Notifications.destination -> "Notifications"
+                        Screen.FollowRequests.destination -> "Follow requests"
                         Screen.Activity.destination -> "Activity"
                         Screen.AllTrails.destination -> "All Trails"
                         Screen.TrailDetail.destination -> "Trail Details"
                         Screen.Profile.destination -> "Profile"
+
                         Screen.VisitorJournal.destination -> "Species Cards"
                         Screen.VisitorCard.destination -> "Species Card"
                         Screen.Games.destination -> "Games"
+
+                        Screen.ThemeSettings.destination -> "Theme"
+
                         else -> null
                     },
                     onBackClick = if (
+                        currentDestination == Screen.ThemeSettings.destination ||
+                        currentDestination == Screen.Settings.destination ||
                         currentDestination == Screen.Species.destination ||
                         currentDestination == Screen.JournalCard.destination ||
                         currentDestination == Screen.JournalNew.destination ||
                         currentDestination == Screen.Notifications.destination ||
+                        currentDestination == Screen.FollowRequests.destination ||
                         currentDestination == Screen.SpeciesDetails.destination ||
                         currentDestination == Screen.AllTrails.destination ||
                         currentDestination == Screen.TrailDetail.destination ||
@@ -574,6 +584,35 @@ private fun AppNavHost(
                     NotificationsScreen(
                         onBack = {
                             navController.popBackStack()
+                        },
+                        onOpenFollowRequests = {
+                            navController.navigate(Screen.FollowRequests.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenUserProfile = { userId ->
+                            if (userId == EhkoCache.activeUser.userId) {
+                                navController.navigate(Screen.Profile.destination) {
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navController.navigate(Screen.UserProfile.route(userId)) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    )
+                }
+
+                // Displays incoming follow requests.
+                composable(Screen.FollowRequests.destination) {
+                    FollowRequestsScreen(
+                        onOpenUserProfile = { userId ->
+                            navController.navigate(
+                                Screen.UserProfile.route(userId)
+                            ) {
+                                launchSingleTop = true
+                            }
                         }
                     )
                 }
@@ -623,6 +662,65 @@ private fun AppNavHost(
                                 launchSingleTop = true
                             }
                         },
+                    )
+                }
+
+                composable(Screen.Settings.destination) {
+                    SettingsScreen(
+                        journal = JournalMenuSettings(
+                            journalPrivate = privacyState.journalPrivate,
+                            busy = privacyState.busy,
+                            message = privacyState.message,
+                            onSetPrivate = privacyViewModel::onSetPrivate,
+                            onClearPins = privacyViewModel::onClearPins,
+                            onMessageShown = privacyViewModel::onMessageShown
+                        ),
+
+                        username = profileUiState.username,
+
+                        onOpenTheme = {
+                            navController.navigate(Screen.ThemeSettings.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+
+                        notificationEnabled = notificationsState.notificationsEnabled,
+                        onNotificationEnabledChange = notificationsViewModel::onSetEnabled,
+
+                        accountPrivate = profileUiState.isPrivate,
+                        isSavingAccountPrivacy = profileUiState.isSavingPrivacy,
+                        onAccountPrivacyChange = profileViewModel::setAccountPrivacy,
+                        accountPrivacyError = profileUiState.privacyErrorMessage,
+                        onAdminDashboard = if (
+                            activeUser.isSignedIn && activeUser.isAdmin
+                        ) {
+                            {
+                                navController.navigate(Screen.AdminDashboard.destination) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        } else {
+                            null
+                        },
+
+                        onChangePassword = {
+                            navController.navigate(Screen.ChangePassword.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onRequestUsernameChange = {
+                            navController.navigate(Screen.UsernameChange.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onSignOut = onSignOut
+                    )
+                }
+
+                composable(Screen.ThemeSettings.destination) {
+                    ThemeSettingsScreen(
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange
                     )
                 }
 
@@ -712,7 +810,7 @@ private fun AppNavHost(
                         viewModel = viewModel(factory = changePasswordViewModelFactory),
                         title = "Change your password",
                         subtitle = "We will email a link to your account address so you can choose a new password.",
-                        backLabel = "Back to profile",
+                        backLabel = "Back to settings",
                     )
                 }
             }

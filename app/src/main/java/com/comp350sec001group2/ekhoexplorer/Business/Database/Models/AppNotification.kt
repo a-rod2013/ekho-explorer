@@ -23,6 +23,15 @@ enum class NotificationType {
     COMMENT_REPLY,
     POST_REMOVED,
     PHOTO_REMOVED,
+
+    /** Someone started following the user's account. */
+    FOLLOW,
+
+    /** Someone requested to follow the user's private account. */
+    FOLLOW_REQUEST,
+
+    /** Someone accepted the user's follow request. */
+    FOLLOW_REQUEST_ACCEPTED,
 }
 
 
@@ -45,6 +54,7 @@ data class AppNotification(
 object NotificationFields {
     const val USERS = "users"
     const val COLLECTION = "notifications"
+    fun followAcceptedId(actorId: String) = "followaccepted_$actorId"
     const val TYPE = "type"
     const val ACTOR_ID = "actorId"
     const val ACTOR_NAME = "actorName"
@@ -67,6 +77,9 @@ object NotificationFields {
     fun commentDislikeId(commentId: String, actorId: String) = "commentdislike_${commentId}_$actorId"
     fun postCommentId(commentId: String) = "comment_$commentId"
     fun commentReplyId(commentId: String) = "reply_$commentId"
+    fun followId(actorId: String) = "follow_$actorId"
+    fun followRequestId(actorId: String) = "followrequest_$actorId"
+
 
     /** Avoid ambiguous combined IDs. */
     fun eventReceiptId(recipientId: String, notificationId: String) = "${recipientId.length}_${recipientId}_$notificationId"

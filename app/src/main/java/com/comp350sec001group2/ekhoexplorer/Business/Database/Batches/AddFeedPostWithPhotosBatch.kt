@@ -1,3 +1,4 @@
+
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Batches
 
 import com.comp350sec001group2.ekhoexplorer.Business.Database.BatchScope
@@ -19,13 +20,18 @@ class AddFeedPostWithPhotosBatch(
     private val avatarUrl: String?,
     private val caption: String,
     private val photos: List<EncodedPhoto>,
-    private val limits: PhotoLimits = PhotoLimits(),
+    private val isPublic: Boolean,
+    private val limits: PhotoLimits = PhotoLimits()
 ) : FirestoreBatch() {
 
     override fun stage(batch: BatchScope) {
         if (photos.isEmpty()) {
-            throw FirestoreException(FirestoreErrorKind.INVALID_ARGUMENT, "Use AddFeedPostCommand for a post without photos")
+            throw FirestoreException(
+                FirestoreErrorKind.INVALID_ARGUMENT,
+                "Use AddFeedPostCommand for a post without photos"
+            )
         }
+
         limits.requireValidForPost(photos)
 
         val post = mutableMapOf<String, Any?>(
@@ -36,19 +42,34 @@ class AddFeedPostWithPhotosBatch(
             PostFields.UP_COUNT to 0L,
             PostFields.DOWN_COUNT to 0L,
             PostFields.PHOTO_COUNT to photos.size.toLong(),
-            PostFields.CREATED_AT to FieldValue.serverTimestamp(),
+            PostFields.IS_PUBLIC to isPublic,
+            PostFields.CREATED_AT to FieldValue.serverTimestamp()
         )
-        avatarUrl?.let { post[PostFields.AVATAR_URL] = it }
-        batch.set(batch.db.document(PostFields.COLLECTION, postId), post)
 
+        avatarUrl?.let {
+            post[PostFields.AVATAR_URL] = it
+        }
+
+        // Save the post with its visibility setting.
+        batch.set(
+            batch.db.document(PostFields.COLLECTION, postId),
+            post
+        )
+
+        // Save all post photos in the same batch.
         photos.forEachIndexed { position, photo ->
             batch.set(
-                batch.db.document(PostFields.COLLECTION, postId, PhotoFields.COLLECTION, position.toString()),
+                batch.db.document(
+                    PostFields.COLLECTION,
+                    postId,
+                    PhotoFields.COLLECTION,
+                    position.toString()
+                ),
                 mapOf(
                     PhotoFields.DATA to Blob.fromBytes(photo.bytes),
                     PhotoFields.WIDTH to photo.width.toLong(),
-                    PhotoFields.HEIGHT to photo.height.toLong(),
-                ),
+                    PhotoFields.HEIGHT to photo.height.toLong()
+                )
             )
         }
     }

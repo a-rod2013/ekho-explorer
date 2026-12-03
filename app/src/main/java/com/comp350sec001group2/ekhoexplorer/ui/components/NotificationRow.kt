@@ -1,5 +1,21 @@
 package com.comp350sec001group2.ekhoexplorer.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Log
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +46,44 @@ fun NotificationRow(notification: AppNotification, onClick: () -> Unit, modifier
     val d = AppStyle.dimens
     val isModeration = notification.type == NotificationType.POST_REMOVED ||
         notification.type == NotificationType.PHOTO_REMOVED
+
+    val context = LocalContext.current
+    val app = context.applicationContext as? EkhoApp
+
+    val avatarBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        notification.actorId
+    ) {
+        value = null
+
+        if (!isModeration && app != null && notification.actorId.isNotBlank()) {
+            value = try {
+                val avatar = app.container.getUserAvatar(
+                    notification.actorId
+                )
+
+                avatar?.let {
+                    withContext(Dispatchers.Default) {
+                        BitmapFactory.decodeByteArray(
+                            it.bytes,
+                            0,
+                            it.bytes.size
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(
+                    "NotificationRow",
+                    "Could not load notification sender avatar",
+                    e
+                )
+                null
+            }
+        }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -52,7 +106,44 @@ fun NotificationRow(notification: AppNotification, onClick: () -> Unit, modifier
                 )
             }
         } else {
-            Avatar(url = notification.actorAvatarUrl)
+            Box(
+                modifier = Modifier
+                    .size(d.avatar)
+                    .clip(CircleShape)
+                    .background(AppStyle.colors.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    avatarBitmap != null -> {
+                        Image(
+                            bitmap = avatarBitmap!!.asImageBitmap(),
+                            contentDescription =
+                                "Profile picture of ${notification.actorName}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    !notification.actorAvatarUrl.isNullOrBlank() -> {
+                        AsyncImage(
+                            model = notification.actorAvatarUrl,
+                            contentDescription =
+                                "Profile picture of ${notification.actorName}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Default.AccountCircle,
+                            contentDescription = "Default profile picture",
+                            modifier = Modifier.fillMaxSize(),
+                            tint = AppStyle.colors.textSecondary
+                        )
+                    }
+                }
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             if (isModeration) {
@@ -112,6 +203,9 @@ private fun NotificationType.message(): String = when (this) {
     NotificationType.COMMENT_REPLY -> "replied to your comment"
     NotificationType.POST_REMOVED -> "removed your post"
     NotificationType.PHOTO_REMOVED -> "removed a photo from your post"
+    NotificationType.FOLLOW -> "started following you"
+    NotificationType.FOLLOW_REQUEST -> "requested to follow you"
+    NotificationType.FOLLOW_REQUEST_ACCEPTED -> "accepted your follow request"
 }
 
 
