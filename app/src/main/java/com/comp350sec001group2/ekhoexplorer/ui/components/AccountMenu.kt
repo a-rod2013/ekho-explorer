@@ -28,6 +28,15 @@ data class JournalMenuSettings(
     val onMessageShown: () -> Unit,
 )
 
+data class DevMenuSettings(
+    val busy: Boolean,
+    val status: String?,
+    val message: String?,
+    val onReset: () -> Unit,
+    val onClear: () -> Unit,
+    val onMessageShown: () -> Unit,
+)
+
 @Composable
 fun AccountMenu(
     username: String,
@@ -36,9 +45,12 @@ fun AccountMenu(
     onChangePassword: (() -> Unit)? = null,
     onRequestUsernameChange: (() -> Unit)? = null,
     journal: JournalMenuSettings? = null,
+    dev: DevMenuSettings? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
+    var confirmingReset by remember { mutableStateOf(false) }
+    var confirmingWipe by remember { mutableStateOf(false) }
     var confirmingClear by remember { mutableStateOf(false) }
 
     Box(modifier) {
@@ -94,6 +106,21 @@ fun AccountMenu(
                 )
             }
 
+            if (dev != null) {
+                DropdownMenuItem(
+                    text = { Text("Debug: reset with sample data") },
+                    enabled = !dev.busy,
+                    onClick = { expanded = false; confirmingReset = true },
+                    modifier = Modifier.testTag("dev-reset-item"),
+                )
+                DropdownMenuItem(
+                    text = { Text("Debug: clear my data") },
+                    enabled = !dev.busy,
+                    onClick = { expanded = false; confirmingWipe = true },
+                    modifier = Modifier.testTag("dev-clear-item"),
+                )
+            }
+
             DropdownMenuItem(
                 text = { Text("Sign out") },
                 onClick = { expanded = false; confirming = true },
@@ -122,6 +149,51 @@ fun AccountMenu(
             text = { Text(journal.message, modifier = Modifier.testTag("journal-settings-message")) },
             confirmButton = { TextButton(onClick = journal.onMessageShown) { Text("OK") } },
         )
+    }
+
+    if (dev != null) {
+        if (confirmingReset) {
+            AlertDialog(
+                onDismissRequest = { confirmingReset = false },
+                title = { Text("Reset with sample data?") },
+                text = { Text("This deletes all of your cards, observations, notes, map pins and posts, then adds sample ones. It needs internet and takes about a minute.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = { confirmingReset = false; dev.onReset() },
+                        modifier = Modifier.testTag("dev-reset-confirm"),
+                    ) { Text("Reset") }
+                },
+                dismissButton = { TextButton(onClick = { confirmingReset = false }) { Text("Cancel") } },
+            )
+        }
+        if (confirmingWipe) {
+            AlertDialog(
+                onDismissRequest = { confirmingWipe = false },
+                title = { Text("Clear your data?") },
+                text = { Text("This deletes all of your cards, observations, notes, map pins and posts. Nothing is added back.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = { confirmingWipe = false; dev.onClear() },
+                        modifier = Modifier.testTag("dev-clear-confirm"),
+                    ) { Text("Clear") }
+                },
+                dismissButton = { TextButton(onClick = { confirmingWipe = false }) { Text("Cancel") } },
+            )
+        }
+        if (dev.busy) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Working") },
+                text = { Text(dev.status ?: "", modifier = Modifier.testTag("dev-status")) },
+                confirmButton = {},
+            )
+        } else if (dev.message != null) {
+            AlertDialog(
+                onDismissRequest = dev.onMessageShown,
+                text = { Text(dev.message, modifier = Modifier.testTag("dev-message")) },
+                confirmButton = { TextButton(onClick = dev.onMessageShown) { Text("OK") } },
+            )
+        }
     }
 
     if (confirming) {
