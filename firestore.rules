@@ -94,9 +94,50 @@ service cloud.firestore {
       );
     }
 
+    function validNotification(d, notificationId, actorUid) {
+      let commentId = d.get('commentId', '');
+
+      return d.keys().hasOnly([
+        'type', 'actorId', 'actorName', 'actorAvatarUrl',
+        'postId', 'commentId', 'preview', 'read', 'createdAt'
+      ])
+      && d.keys().hasAll([
+        'type', 'actorId', 'actorName', 'postId',
+        'preview', 'read', 'createdAt'
+      ])
+      && d.type in [
+        'POST_LIKE', 'POST_DISLIKE', 'COMMENT_LIKE',
+        'COMMENT_DISLIKE', 'POST_COMMENT', 'COMMENT_REPLY'
+      ]
+      && d.actorId == actorUid
+      && d.actorName is string && d.actorName.size() <= 40
+      && d.postId is string && d.postId.size() > 0 && d.postId.size() <= 128
+      && d.preview is string && d.preview.size() <= 80
+      && d.read == false
+      && d.createdAt == request.time
+      && (!('actorAvatarUrl' in d) || d.actorAvatarUrl is string)
+      && commentId is string
+      && (
+        (d.type == 'POST_LIKE'
+        && validVoteNotificationId(notificationId, 'postlike_' + d.postId + '_' + actorUid))
+        || (d.type == 'POST_DISLIKE'
+        && validVoteNotificationId(notificationId, 'postdislike_' + d.postId + '_' + actorUid))
+        || (d.type == 'COMMENT_LIKE' && commentId.size() > 0
+        && validVoteNotificationId(notificationId, 'commentlike_' + commentId + '_' + actorUid))
+        || (d.type == 'COMMENT_DISLIKE' && commentId.size() > 0
+        && validVoteNotificationId(notificationId, 'commentdislike_' + commentId + '_' + actorUid))
+        || (d.type == 'POST_COMMENT' && commentId.size() > 0
+        && notificationId == 'comment_' + commentId)
+        || (d.type == 'COMMENT_REPLY' && commentId.size() > 0
+        && notificationId == 'reply_' + commentId)
+      );
+    }
+
+
     function validFollowNotification(d, notificationId, actorUid, recipientUid) {
       let followPath = /databases/$(database)/documents/follows/$(recipientUid + '_' + actorUid);
       let publicFollowPath = /databases/$(database)/documents/follows/$(actorUid + '_' + recipientUid);
+      let requestPath = /databases/$(database)/documents/followRequests/$(actorUid + '_' + recipientUid);
 
       return d.keys().hasOnly([
         'type', 'actorId', 'actorName', 'actorAvatarUrl',
@@ -123,6 +164,15 @@ service cloud.firestore {
           && exists(publicFollowPath)
           && get(/databases/$(database)/documents/users/$(recipientUid))
             .data.get('isPrivate', false) == false
+        )
+        ||
+        (
+          d.type == 'FOLLOW_REQUEST'
+          && exists(requestPath)
+          && get(requestPath).data.followerId == actorUid
+          && get(requestPath).data.followingId == recipientUid
+          && notificationId == 'followrequest_' + actorUid
+          + '_event_' + get(requestPath).data.eventId
         )
         ||
         (

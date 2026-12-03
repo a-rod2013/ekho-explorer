@@ -1,5 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.views
 
+import androidx.compose.foundation.layout.Spacer
+import com.comp350sec001group2.ekhoexplorer.ui.components.NotificationCountBadge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -138,10 +140,15 @@ fun NotificationsScreenContent(
 
                     Text(
                         text = "Follow requests",
-                        modifier = Modifier.weight(1f),
                         style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
                         color = AppStyle.colors.textPrimary
                     )
+
+                    if (uiState.unreadFollowRequestCount > 0) {
+                        NotificationCountBadge(uiState.unreadFollowRequestCount)
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
 
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -174,6 +181,7 @@ private fun NotificationsScreenPreview() {
     EkhoExplorerTheme {
         NotificationsScreenContent(
             uiState = NotificationsUIState(
+                unreadFollowRequestCount = 2,
                 notifications = listOf(
                     AppNotification("1", NotificationType.POST_LIKE, "u1", "maya.hikes", null, "p1", null, "Quiet morning on the trail.", false, 0L),
                     AppNotification("2", NotificationType.POST_COMMENT, "u2", "jordan_k", null, "p1", "c1", "Great shot!", true, 0L),

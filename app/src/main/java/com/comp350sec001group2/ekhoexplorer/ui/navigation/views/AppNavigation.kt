@@ -553,7 +553,15 @@ private fun AppNavHost(
 
                 // Displays incoming follow requests.
                 composable(Screen.FollowRequests.destination) {
-                    FollowRequestsScreen()
+                    FollowRequestsScreen(
+                        onOpenUserProfile = { userId ->
+                            navController.navigate(
+                                Screen.UserProfile.route(userId)
+                            ) {
+                                launchSingleTop = true
+                            }
+                        }
+                    )
                 }
 
                 // Camera

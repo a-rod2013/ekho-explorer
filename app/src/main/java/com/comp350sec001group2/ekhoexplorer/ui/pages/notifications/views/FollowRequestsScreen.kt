@@ -1,5 +1,23 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.views
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Log
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +49,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 
 @Composable
 fun FollowRequestsScreen(
+    onOpenUserProfile: (String) -> Unit,
     viewModel: FollowRequestsViewModel = viewModel(
         factory = followRequestsViewModelFactory
     )
@@ -40,7 +59,8 @@ fun FollowRequestsScreen(
     FollowRequestsScreenContent(
         uiState = uiState,
         onAccept = viewModel::approveRequest,
-        onDecline = viewModel::rejectRequest
+        onDecline = viewModel::rejectRequest,
+        onOpenUserProfile = onOpenUserProfile
     )
 }
 
@@ -49,6 +69,7 @@ fun FollowRequestsScreenContent(
     uiState: FollowRequestsUiState,
     onAccept: (String, String) -> Unit,
     onDecline: (String, String) -> Unit,
+    onOpenUserProfile: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = AppStyle.colors
@@ -99,8 +120,7 @@ fun FollowRequestsScreenContent(
 
                     FollowRequestRow(
                         request = request,
-                        isProcessing =
-                            uiState.processingRequesterId != null,
+                        isProcessing = uiState.processingRequesterId != null,
                         onAccept = {
                             onAccept(
                                 request.requesterId,
@@ -112,6 +132,9 @@ fun FollowRequestsScreenContent(
                                 request.requesterId,
                                 request.eventId
                             )
+                        },
+                        onClick = {
+                            onOpenUserProfile(request.requesterId)
                         }
                     )
 
@@ -130,25 +153,85 @@ private fun FollowRequestRow(
     request: IncomingFollowRequestItem,
     isProcessing: Boolean,
     onAccept: () -> Unit,
-    onDecline: () -> Unit
+    onDecline: () -> Unit,
+    onClick: () -> Unit
 ) {
     val colors = AppStyle.colors
     val dimensions = AppStyle.dimens
 
+    val context = LocalContext.current
+    val app = context.applicationContext as? EkhoApp
+
+    val avatarBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = request.requesterId
+    ) {
+        value = null
+
+        if (app != null && request.requesterId.isNotBlank()) {
+            value = try {
+                val avatar = app.container.getUserAvatar(
+                    request.requesterId
+                )
+
+                avatar?.let {
+                    withContext(Dispatchers.Default) {
+                        BitmapFactory.decodeByteArray(
+                            it.bytes,
+                            0,
+                            it.bytes.size
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(
+                    "FollowRequestRow",
+                    "Could not load requester avatar",
+                    e
+                )
+                null
+            }
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(vertical = dimensions.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(dimensions.md)
     ) {
 
-        // Placeholder avatar for the requesting account.
-        Icon(
-            imageVector = Icons.Filled.AccountCircle,
-            contentDescription = null,
-            tint = colors.textSecondary
-        )
+
+        // Displays the requesting account's profile picture.
+        Box(
+            modifier = Modifier
+                .size(dimensions.avatar)
+                .clip(CircleShape)
+                .background(colors.surface),
+            contentAlignment = Alignment.Center
+        ) {
+            val bitmap = avatarBitmap
+
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Profile picture of ${request.username}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.AccountCircle,
+                    contentDescription = "Default profile picture",
+                    modifier = Modifier.fillMaxSize(),
+                    tint = colors.textSecondary
+                )
+            }
+        }
 
         Column(
             modifier = Modifier.weight(1f)
