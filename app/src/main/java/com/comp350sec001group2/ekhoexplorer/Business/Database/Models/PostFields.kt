@@ -1,3 +1,4 @@
+
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Models
 
 object PostFields {
@@ -13,6 +14,9 @@ object PostFields {
 
     const val PHOTO_COUNT = "photoCount"
     const val CREATED_AT = "createdAt"
+
+    // Controls whether a post is eligible for the public activity feed.
+    const val IS_PUBLIC = "isPublic"
 
     /** Absent on normal posts. */
     const val TYPE = "type"

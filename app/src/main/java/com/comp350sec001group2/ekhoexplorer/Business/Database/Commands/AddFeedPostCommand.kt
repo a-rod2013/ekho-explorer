@@ -1,3 +1,4 @@
+
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Commands
 
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreCommand
@@ -14,13 +15,19 @@ class AddFeedPostCommand(
     private val avatarUrl: String?,
     private val imageUrls: List<String>,
     private val caption: String,
+    private val isPublic: Boolean
 ) : FirestoreCommand<String>() {
 
     override suspend fun run(db: FirestoreContext): String {
         if (imageUrls.isEmpty() && caption.isBlank()) {
-            throw FirestoreException(FirestoreErrorKind.INVALID_ARGUMENT, "A post needs an image or a caption")
+            throw FirestoreException(
+                FirestoreErrorKind.INVALID_ARGUMENT,
+                "A post needs an image or a caption"
+            )
         }
+
         val ref = db.collection(PostFields.COLLECTION).document()
+
         val fields = mutableMapOf<String, Any?>(
             PostFields.USER_ID to userId,
             PostFields.USERNAME to username,
@@ -28,10 +35,17 @@ class AddFeedPostCommand(
             PostFields.CAPTION to caption.trim(),
             PostFields.UP_COUNT to 0L,
             PostFields.DOWN_COUNT to 0L,
-            PostFields.CREATED_AT to FieldValue.serverTimestamp(),   // server time, not the phone's clock
+            PostFields.IS_PUBLIC to isPublic,
+            PostFields.CREATED_AT to FieldValue.serverTimestamp()
         )
-        avatarUrl?.let { fields[PostFields.AVATAR_URL] = it }
+
+        avatarUrl?.let {
+            fields[PostFields.AVATAR_URL] = it
+        }
+
+        // Save the post with its visibility setting.
         ref.set(fields).await()
+
         return ref.id
     }
 }

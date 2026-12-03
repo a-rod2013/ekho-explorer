@@ -65,6 +65,16 @@ sealed class Screen(
         title = "Profile"
     )
 
+    data object Settings : Screen(
+        destination = "settings",
+        title = "Settings"
+    )
+
+    data object ThemeSettings: Screen(
+        destination = "theme_settings",
+        title = "Theme"
+    )
+
     // Opened when tapping a user's avatar / username in the feed
     data object UserProfile : Screen(
         destination = "userProfile/{userId}",
@@ -119,6 +129,11 @@ sealed class Screen(
     data object Notifications : Screen(
         destination = "notifications",
         title = "Notifications"
+    )
+
+    data object FollowRequests : Screen(
+        destination = "follow_requests",
+        title = "Follow requests"
     )
 
     // Feed post creation

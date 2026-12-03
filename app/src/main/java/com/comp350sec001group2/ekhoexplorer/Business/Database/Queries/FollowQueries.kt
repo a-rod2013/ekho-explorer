@@ -47,3 +47,19 @@ class GetFollowStatsQuery(
         return FollowStats(followers, following)
     }
 }
+
+class GetFollowingIdsQuery(
+    private val followerId: String
+) : FirestoreQuery<List<String>>() {
+
+    override suspend fun run(db: FirestoreContext): List<String> {
+        val snapshot = db.collection(FollowFields.COLLECTION)
+            .whereEqualTo(FollowFields.FOLLOWER_ID, followerId)
+            .get(Source.SERVER)
+            .await()
+
+        return snapshot.documents.mapNotNull {
+            it.getString(FollowFields.FOLLOWING_ID)
+        }
+    }
+}
