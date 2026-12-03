@@ -146,23 +146,6 @@ private fun AppNavHost(
     AuthNavigationEffect(navController, authState)
 
     Scaffold(
-
-
-        floatingActionButton = {
-            if (currentDestination == Screen.Feed.destination) {
-                androidx.compose.material3.Button(
-                    onClick = {
-                        navController.navigate(
-                            Screen.UserProfile.route("X9f1ZUoshd7lnXvqTpCZdi7baInJ")
-                        )
-                    }
-                ) {
-                    androidx.compose.material3.Text("Test Private Profile")
-                }
-            }
-        },
-
-
         topBar = {
             if (showBottomBar) {
                 AppHeader(
