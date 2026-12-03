@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
@@ -91,6 +92,7 @@ class FeedViewModel(
                 block()
                 error.value = null
             } catch (e: FirestoreException) {
+                Log.e("FeedDebug", "Feed operation failed: ${e.kind}", e)
                 error.value = e.kind
             }
         }
