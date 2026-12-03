@@ -17,7 +17,6 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.PageCursor
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Pager
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetActiveFeedPollsPageQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedPageQuery
-import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedPostsByIdsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedVotesQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingFeedPageQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingIdsPageQuery
@@ -211,34 +210,24 @@ class FirestoreFeedRepository(
 
         val candidatePosts = mutableListOf<Post>()
 
-// Public polls can be queried together with an explicit visibility filter.
-        for (ids in candidatePolls.map { it.id }.distinct().chunked(ID_BATCH_SIZE)) {
-            candidatePosts.addAll(
-                service.execute(GetFeedPostsByIdsQuery(ids)),
-            )
-        }
-
-// Own and approved-followed poll posts can also be private.
-// Read those individually so their actual document permissions are checked.
-        val loadedPostIds = candidatePosts.mapTo(HashSet()) { it.id }
-
-        for (poll in candidatePolls) {
-            val eligibleAuthor =
-                poll.ownerId == userId || poll.ownerId in followingIds
-
-            if (!eligibleAuthor || poll.id in loadedPostIds) continue
-
+// Let Firebase authorize each poll post independently.
+// An inaccessible poll post must not prevent other posts from loading.
+        for (postId in candidatePolls.map { it.id }.distinct()) {
             try {
-                val post = service.execute(GetPostQuery(poll.id))
+                val post = service.execute(GetPostQuery(postId))
 
-                if (post != null && loadedPostIds.add(post.id)) {
+                if (post != null) {
                     candidatePosts.add(post)
                 }
             } catch (e: FirestoreException) {
-                // Access may have been revoked since followingIds was loaded.
                 if (e.kind != FirestoreErrorKind.PERMISSION_DENIED) {
                     throw e
                 }
+
+                android.util.Log.w(
+                    "FeedPaging",
+                    "Skipping poll post without read access: $postId",
+                )
             }
         }
 
@@ -486,7 +475,6 @@ class FirestoreFeedRepository(
 
     private companion object {
         const val PAGE_SIZE = 10
-        const val ID_BATCH_SIZE = 30
         const val FOLLOWING_AUTHOR_BATCH_SIZE = 5
     }
 }
