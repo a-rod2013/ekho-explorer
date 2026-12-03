@@ -1,6 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels
 
 import androidx.lifecycle.ViewModel
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -63,7 +64,7 @@ class CommentsViewModel(private val repository: CommentRepository) : ViewModel()
     fun loadMore() = launchGuarded { repository.loadMore() }
     fun onSend(text: String) {
         val input = composer.value
-        if (input.isSending || text.isBlank()) return
+        if (!EhkoCache.activeUser.canInteract || input.isSending || text.isBlank()) return
 
         composer.value = input.copy(isSending = true)
 
@@ -82,7 +83,7 @@ class CommentsViewModel(private val repository: CommentRepository) : ViewModel()
             }
         }
     }
-    fun onVote(commentId: String, tapped: Vote) = launchGuarded { repository.vote(commentId, tapped) }
+    fun onVote(commentId: String, tapped: Vote) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.vote(commentId, tapped) }
 
     fun onDraftChanged(text: String) {
         if (composer.value.isSending) return

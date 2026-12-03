@@ -20,6 +20,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Auth.FirestoreSupportReposi
 import com.comp350sec001group2.ekhoexplorer.Business.Auth.SupportRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Auth.SessionHooks
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.ActiveUser
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.AccountStatusStore
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.ByteCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FirestoreJournalCardRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.JournalCardRepository
@@ -61,6 +62,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.WalkSession
 import com.comp350sec001group2.ekhoexplorer.Business.Settings.SharedPrefsSettingsRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserProfileQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetModerationActionQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfile
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.UpdateUserBioCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
@@ -74,6 +76,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.AdminRepository
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FirestoreAdminRepository
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Streams.ObserveUserProfileStream
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 
 class AppContainer(
     context: Context,
@@ -81,10 +89,17 @@ class AppContainer(
     val byteCache: ByteCache = NoByteCache,
 ) {
     private val appContext = context.applicationContext
+    private val accountStatusStore = AccountStatusStore(context)
 
     private val service = FirestoreService(Firebase.firestore)
     suspend fun getUserProfile(userId: String): UserProfile? {
         return service.execute(GetUserProfileQuery(userId))
+    }
+
+    suspend fun getBanReason(actionId: String): String? {
+        return service.execute(GetModerationActionQuery(actionId))
+            ?.takeIf { it.action == "ban" }
+            ?.reason
     }
 
     suspend fun updateUserBio(userId: String, bio: String) {
@@ -135,7 +150,12 @@ class AppContainer(
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private var userProfileJob: Job? = null
+    private var suspensionExpiryJob: Job? = null
+
     val settingsRepository: SettingsRepository = SharedPrefsSettingsRepository(context)
+
+    val adminRepository: AdminRepository = FirestoreAdminRepository(service)
 
     /** See NotificationService. */
     val notificationService = NotificationService(service)
@@ -188,7 +208,7 @@ class AppContainer(
         profiles = FirestoreProfileStore(service),
         hooks = object : SessionHooks {
             override suspend fun onSignedIn(user: ActiveUser) {
-                EhkoCache.setActiveUser(user)
+                EhkoCache.setActiveUser(accountStatusStore.restore(user))
                 settingsRepository.load()
                 // The blocked list fills in a moment later; the feed re-filters when it arrives.
                 appScope.launch {
@@ -199,20 +219,112 @@ class AppContainer(
                     }
                 }
 
-                appScope.launch {
+                userProfileJob?.cancel()
+                suspensionExpiryJob?.cancel()
+
+                userProfileJob = appScope.launch {
                     try {
-                        service.execute(GetUserProfileQuery(user.userId))?.let { profile ->
-                            EhkoCache.updateActiveUser { it.copy(userName = profile.username) }
-                        }
+                        service.stream(ObserveUserProfileStream(user.userId))
+                            .collect { update ->
+                                val profile = update.value
+                                suspensionExpiryJob?.cancel()
+
+                                if (profile == null ||
+                                    update.fromCache ||
+                                    update.hasPendingWrites
+                                ) {
+                                    EhkoCache.updateActiveUser { current ->
+                                        if (current.userId == user.userId) {
+                                            current.copy(
+                                                accountStatusVerified = false,
+                                                isAdmin = false
+                                            )
+                                        } else {
+                                            current
+                                        }
+                                    }
+                                    return@collect
+                                }
+
+                                if (profile != null &&
+                                    !update.fromCache &&
+                                    !update.hasPendingWrites
+                                ) {
+                                    EhkoCache.updateActiveUser { current ->
+                                        if (current.userId == user.userId) {
+                                            current.copy(
+                                                userName = profile.username,
+                                                isAdmin = profile.permission == "admin",
+                                                accountStatus = profile.effectiveAccountStatus,
+                                                suspendedUntil = profile.suspendedUntil?.time,
+                                                    lastStatusActionId = profile.lastStatusActionId,
+                                                accountStatusVerified = true
+                                            )
+                                        } else {
+                                            current
+                                        }
+                                    }
+                                    val expiration = profile.suspendedUntil?.time
+
+                                    accountStatusStore.save(
+                                        user.userId,
+                                        profile.accountStatus,
+                                        expiration
+                                    )
+
+                                    if (profile.accountStatus == "suspended" &&
+                                        expiration != null
+                                    ) {
+                                        suspensionExpiryJob = appScope.launch {
+                                            while (System.currentTimeMillis() < expiration) {
+                                                delay(
+                                                    (expiration - System.currentTimeMillis())
+                                                        .coerceIn(1L, 60_000L)
+                                                )
+                                            }
+
+                                            EhkoCache.updateActiveUser { current ->
+                                                if (current.userId == user.userId &&
+                                                    current.accountStatusVerified &&
+                                                    current.accountStatus == "suspended" &&
+                                                    current.suspendedUntil == expiration
+                                                ) {
+                                                    current.copy(accountStatus = "active")
+                                                } else {
+                                                    current
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     } catch (e: FirestoreException) {
-                        Log.w("AppContainer", "Could not refresh the username: ${e.kind}", e)
+                        suspensionExpiryJob?.cancel()
+                        EhkoCache.updateActiveUser { current ->
+                            if (current.userId == user.userId) {
+                                current.copy(
+                                    accountStatusVerified = false,
+                                    isAdmin = false
+                                )
+                            } else {
+                                current
+                            }
+                        }
+
+                        Log.w("AppContainer", "Could not observe user profile: ${e.kind}", e)
                     }
                 }
 
                 appScope.launch {
                     try {
                         val access = service.execute(GetTrailAccessQuery(user.userId))
-                        EhkoCache.updateActiveUser { it.copy(isAdmin = access.isAdmin, following = access.following) }
+                        EhkoCache.updateActiveUser { current ->
+                            if (current.userId == user.userId) {
+                                current.copy(following = access.following)
+                            } else {
+                                current
+                            }
+                        }
                     } catch (e: FirestoreException) {
                         Log.w("AppContainer", "Could not load trail access: ${e.kind}", e)
                     }
@@ -220,6 +332,11 @@ class AppContainer(
             }
 
             override suspend fun onSignedOut() {
+                userProfileJob?.cancel()
+                userProfileJob = null
+                suspensionExpiryJob?.cancel()
+                suspensionExpiryJob = null
+
                 feedRepository.clear()
                 trailRepository.clear()
                 journalCardRepository.clear()

@@ -84,6 +84,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.cardDeta
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import kotlinx.coroutines.CancellationException
 import java.nio.ByteBuffer
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 internal const val MAX_NOTE_LENGTH = 500
 
@@ -107,6 +108,7 @@ fun CardDetailScreen(
     placeNames: PlaceNames = rememberPlaceNames(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     val d = AppStyle.dimens
     val c = AppStyle.colors
 
@@ -168,10 +170,16 @@ fun CardDetailScreen(
                             pinned = card.pinned,
                             onTogglePin = viewModel::onTogglePinned,
                             verified = check == PollRules.StartCheck.AlreadyVerified,
-                            verifyEnabled = check == PollRules.StartCheck.Allowed,
-                            onShare = if (card.isUnknown) null else ({ onShare(shareCaption(card)) }),
-                            onVerify = if (card.isUnknown) null else ({ showVerify = true }),
-                            onShowOnMap = if (canShowOnMap) ({ onShowOnMap(card.id) }) else null,
+                            verifyEnabled = activeUser.canInteract &&
+                                check == PollRules.StartCheck.Allowed,
+                            shareEnabled = activeUser.canInteract,
+                            onShare = if (card.isUnknown) null
+                            else ({ onShare(shareCaption(card)) }),
+                            onVerify = if (card.isUnknown) null
+                            else ({ showVerify = true }),
+                            onShowOnMap = if (canShowOnMap)
+                                ({ onShowOnMap(card.id) })
+                            else null,
                         ),
                     )
                 }
@@ -276,7 +284,7 @@ fun CardDetailScreen(
         )
     }
 
-    if (showVerify) {
+    if (showVerify && activeUser.canInteract) {
         VerifySheet(
             viewModel = viewModel(key = "verify-$cardId", factory = verifyViewModelFactory(cardId)),
             photoLoader = photoLoader,

@@ -40,6 +40,7 @@ fun PostCard(
             if (showMenu) {
                 PostMenu(
                     username = post.username,
+                    postId = post.id,
                     isOwner = isOwner,
                     onDelete = onDelete,
                     onHideUser = onHideUser,

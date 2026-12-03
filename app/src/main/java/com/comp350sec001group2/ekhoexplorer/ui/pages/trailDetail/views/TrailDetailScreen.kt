@@ -220,6 +220,7 @@ private fun TrailContent(
                         label = if (state.myReview != null) "Edit review" else "Write a review",
                         tint = if (state.myReview != null) AppStyle.colors.accent else AppStyle.colors.textSecondary,
                         tag = "write-review",
+                        enabled = state.canInteract,
                         onClick = {
                             if (state.myReview != null) viewModel.onEditReview()
                             reviewsOpen = true
@@ -285,9 +286,10 @@ private fun ActionBarButton(
     label: String,
     tint: androidx.compose.ui.graphics.Color,
     tag: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    TextButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.testTag(tag)) {
         Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(AppStyle.dimens.icon))
         Text(label, style = AppStyle.type.count, color = tint, modifier = Modifier.padding(start = AppStyle.dimens.xs))
     }
@@ -429,7 +431,7 @@ private fun ReviewRow(trailId: String, review: TrailReview, state: TrailDetailUi
                 modifier = Modifier.weight(1f),
             )
             if (mine) {
-                TextButton(onClick = viewModel::onEditReview, modifier = Modifier.testTag("edit-review")) { Text("Edit") }
+                TextButton(onClick = viewModel::onEditReview, enabled = state.canInteract, modifier = Modifier.testTag("edit-review")) { Text("Edit") }
             }
             if (state.canDelete(review)) {
                 TextButton(onClick = { viewModel.onDeleteReview(review.id) }, modifier = Modifier.testTag("delete-review-${review.id}")) { Text("Delete") }
@@ -463,6 +465,7 @@ private fun ReviewRow(trailId: String, review: TrailReview, state: TrailDetailUi
         HeartButton(
             count = review.heartCount,
             hearted = review.id in state.myHearts,
+            enabled = state.canInteract,
             onClick = { viewModel.onToggleHeart(review.id) },
             modifier = Modifier.testTag("heart-${review.id}"),
         )

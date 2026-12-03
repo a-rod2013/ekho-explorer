@@ -255,15 +255,24 @@ class ProfileViewModel(
     init {
         viewModelScope.launch {
             EhkoCache.activeUserFlow.collectLatest { activeUser ->
-                if (activeUser.isSignedIn) {
-                    container.journalCardRepository.observeCards().collect { update ->
-                        uiState = uiState.copy(
-                            observations = update.value.sumOf { it.observationCount },
-                            verifiedSpecies = update.value.count { it.verified },
-                        )
+                if (activeUser.isSignedIn && !activeUser.isBanned) {
+                    try {
+                        container.journalCardRepository.observeCards().collect { update ->
+                            uiState = uiState.copy(
+                                observations = update.value.sumOf { it.observationCount },
+                                verifiedSpecies = update.value.count { it.verified },
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("ProfileViewModel", "Could not load journal cards", e)
                     }
                 } else {
-                    uiState = uiState.copy(observations = 0)
+                    uiState = uiState.copy(
+                        observations = 0,
+                        verifiedSpecies = null
+                    )
                 }
             }
         }

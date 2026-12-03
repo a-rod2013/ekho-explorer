@@ -1,5 +1,15 @@
 package com.comp350sec001group2.ekhoexplorer.ui.components
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.widget.Toast
+import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeout
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -34,9 +44,18 @@ fun PostMenu(
     onHideUser: () -> Unit,
     onBlockUser: () -> Unit,
     modifier: Modifier = Modifier,
+    postId: String = "",
 ) {
     var expanded by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingAction?>(null) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
+
+    var showReport by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var reportError by remember { mutableStateOf<String?>(null) }
 
     Box(modifier) {
         IconButton(onClick = { expanded = true }) {
@@ -53,6 +72,16 @@ fun PostMenu(
                     onClick = { expanded = false; pending = PendingAction.DELETE },
                 )
             } else {
+                if (postId.isNotBlank() && activeUser.canInteract) {
+                    DropdownMenuItem(
+                        text = { Text("Report post") },
+                        onClick = {
+                            expanded = false
+                            reportError = null
+                            showReport = true
+                        }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Don't show posts from $username") },
                     onClick = { expanded = false; onHideUser() },
@@ -63,6 +92,54 @@ fun PostMenu(
                 )
             }
         }
+    }
+
+    if (showReport) {
+        ReportPostDialog(
+            onDismiss = { showReport = false },
+            isSubmitting = submitting,
+            error = reportError,
+            onSubmit = { reason, details ->
+                if (!submitting) {
+                    submitting = true
+                    reportError = null
+
+                    scope.launch {
+                        try {
+                            val user = EhkoCache.activeUser
+                            check(user.canInteract)
+
+                            val app = context.applicationContext as EkhoApp
+
+                            withTimeout(15000L) {
+                                app.container.adminRepository.submitContentReport(
+                                    postId,
+                                    user.userId,
+                                    reason,
+                                    details
+                                )
+                            }
+
+                            showReport = false
+
+                            Toast.makeText(
+                                context,
+                                "Report submitted.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                            reportError = "Submission could not be confirmed. Please check your connection."
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            reportError = "Unable to submit report. You may have already reported this post."
+                        } finally {
+                            submitting = false
+                        }
+                    }
+                }
+            }
+        )
     }
 
     pending?.let { action ->

@@ -98,6 +98,9 @@ class NotificationService(private val service: FirestoreService) {
         eventId: String?,
     ): String {
         val base = when (type) {
+            NotificationType.POST_REMOVED,
+            NotificationType.PHOTO_REMOVED ->
+                error("Moderation notifications require a moderation transaction")
             NotificationType.POST_LIKE ->
                 NotificationFields.postLikeId(postId, actorId)
 

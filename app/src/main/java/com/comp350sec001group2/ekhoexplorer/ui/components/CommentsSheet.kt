@@ -59,6 +59,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.Com
 import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.CommentsViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels.commentsViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 /** Bottom sheet listing a post's comments, with votes and a box to add one. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -378,6 +379,7 @@ private fun CommentInput(
     isReply: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     val d = AppStyle.dimens
 
     Row(
@@ -388,10 +390,14 @@ private fun CommentInput(
         OutlinedTextField(
             value = text,
             onValueChange = onTextChanged,
-            enabled = !isSending,
+            enabled = activeUser.canInteract && !isSending,
             placeholder = {
                 Text(
-                    text = if (isReply) "Write a reply" else "Add a comment",
+                    text = when {
+                        activeUser.isSuspended -> "Commenting is temporarily restricted"
+                        isReply -> "Write a reply"
+                        else -> "Add a comment"
+                    },
                     style = AppStyle.type.searchHint
                 )
             },
@@ -400,7 +406,7 @@ private fun CommentInput(
             modifier = Modifier.weight(1f),
         )
         IconButton(
-            enabled = text.isNotBlank() && !isSending,
+            enabled = activeUser.canInteract && text.isNotBlank() && !isSending,
             onClick = {
                 onSend(text)
             },
@@ -412,7 +418,7 @@ private fun CommentInput(
                     isReply -> "Post Reply"
                     else -> "Post comment"
                 },
-                tint = if (text.isNotBlank() && !isSending) {
+                tint = if (activeUser.canInteract && text.isNotBlank() && !isSending) {
                     AppStyle.colors.accent
                 } else {
                     AppStyle.colors.textSecondary

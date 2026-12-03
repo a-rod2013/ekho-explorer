@@ -45,7 +45,9 @@ fun NotificationsScreen(
         onBack = onBack,
         onNotificationClick = { notification ->
             if (!notification.isRead) viewModel.onMarkRead(notification.id)
-            openPostId = notification.postId
+            if (notification.type != NotificationType.POST_REMOVED) {
+                openPostId = notification.postId
+            }
         },
         onMarkAllRead = viewModel::onMarkAllRead,
         onEnabledChange = viewModel::onSetEnabled,

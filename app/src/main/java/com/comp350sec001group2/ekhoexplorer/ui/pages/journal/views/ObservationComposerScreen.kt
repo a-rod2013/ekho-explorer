@@ -62,6 +62,7 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.Observat
 import com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.observationComposerViewModelFactory
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import java.io.File
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 internal fun speciesRowText(choice: SpeciesChoice?): String = when (choice) {
     null -> "What did you see?"
@@ -78,6 +79,7 @@ fun ObservationComposerScreen(
     search: SpeciesSearch = rememberSpeciesSearch(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val d = AppStyle.dimens
     val c = AppStyle.colors
@@ -203,10 +205,18 @@ fun ObservationComposerScreen(
         Text("Visibility", style = AppStyle.type.username, color = c.textPrimary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Show on the public map", style = AppStyle.type.caption, color = c.textPrimary, modifier = Modifier.weight(1f))
-            Switch(checked = state.isPublic, onCheckedChange = viewModel::onPublicChanged, modifier = Modifier.testTag("public-switch"))
+            Switch(
+                checked = state.isPublic && activeUser.canInteract,
+                onCheckedChange = viewModel::onPublicChanged,
+                enabled = activeUser.canInteract && !state.isSaving,
+                modifier = Modifier.testTag("public-switch")
+            )
         }
         Text(
-            "Private observations stay in your journal and only you see their pin",
+            if (activeUser.isSuspended)
+                "Public sharing is unavailable while your account is suspended."
+            else
+                "Private observations stay in your journal and only you see their pin",
             style = AppStyle.type.count,
             color = c.textSecondary,
         )

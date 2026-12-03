@@ -49,7 +49,7 @@ fun VisitorJournalScreen(
         }
         state.isPrivate -> EmptyState(
             title = "This journal is private",
-            message = "The owner chose not to share their species cards.",
+            message = "This journal is currently unavailable to visitors.",
             modifier = Modifier.fillMaxSize().testTag("visitor-private"),
         )
         state.error != null -> Column(
@@ -96,7 +96,7 @@ fun VisitorCardScreen(
         state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         state.isPrivate -> EmptyState(
             title = "This journal is private",
-            message = "The owner chose not to share their species cards.",
+            message = "This journal is currently unavailable to visitors.",
             modifier = Modifier.fillMaxSize().testTag("visitor-private"),
         )
         state.error != null -> Column(

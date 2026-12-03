@@ -14,8 +14,26 @@ data class ActiveUser(
     val hiddenUserIds: Set<String> = emptySet(),
     val isAdmin: Boolean = false,
     val following: Set<String> = emptySet(),
+    val accountStatus: String = "active",
+    val suspendedUntil: Long? = null,
+    val accountStatusVerified: Boolean = false,
+    val lastStatusActionId: String? = null
 ) {
     val isSignedIn: Boolean get() = userId.isNotEmpty()
+
+    val isSuspended: Boolean
+        get() = accountStatus == "suspended" &&
+            (suspendedUntil == null ||
+                suspendedUntil > System.currentTimeMillis())
+
+    val isBanned: Boolean
+        get() = accountStatus == "banned"
+
+    val canInteract: Boolean
+        get() = isSignedIn &&
+            accountStatusVerified &&
+            !isSuspended &&
+            !isBanned
 
     fun isBlocked(userId: String): Boolean = userId in blockedUserIds
 

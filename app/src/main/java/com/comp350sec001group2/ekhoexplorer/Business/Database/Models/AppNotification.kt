@@ -21,6 +21,8 @@ enum class NotificationType {
 
     /** Someone replied to a comment the user made. */
     COMMENT_REPLY,
+    POST_REMOVED,
+    PHOTO_REMOVED,
 }
 
 
