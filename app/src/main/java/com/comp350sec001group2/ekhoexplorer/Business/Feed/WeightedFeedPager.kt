@@ -28,6 +28,10 @@ class WeightedFeedPager<C>(
     private var activeOffset = 0
     private var phase = 0
 
+    /** True while a pending page or another source may contain posts. */
+    val hasMore: Boolean
+        get() = pending.isNotEmpty() || phase < 3
+
     private val chronological =
         compareByDescending<Post> { it.createdAtMillis }
             .thenBy { it.id }

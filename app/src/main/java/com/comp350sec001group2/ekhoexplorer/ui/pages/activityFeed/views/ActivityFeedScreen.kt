@@ -1,14 +1,19 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.views
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +66,7 @@ fun FeedScreen(
             onVote = viewModel::onVote,
             onAccountClick = onAccountClick,
             onRefresh = viewModel::onRefresh,
+            onLoadMore = viewModel::loadMore,
             onOpenComments = { postId -> commentsPostId = postId },
             onDeletePost = viewModel::onDeletePost,
             onHideUser = viewModel::onHideUser,
@@ -104,6 +111,7 @@ fun FeedScreenContent(
     onSignOut: (() -> Unit)? = null,
     onNewPost: (() -> Unit)? = null,
     onUserClick: (userId: String) -> Unit = {},
+    onLoadMore: () -> Unit = {},
     actionButton: @Composable () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -178,6 +186,72 @@ fun FeedScreenContent(
                         onBlockUser = { onBlockUser(post.userId) },
                         onUserClick = onUserClick,
                     )
+                }
+                if (uiState.posts.isNotEmpty()) {
+                    item(key = "feed_pagination") {
+                        // This footer is composed as the user approaches the bottom.
+                        LaunchedEffect(
+                            uiState.posts.size,
+                            uiState.posts.lastOrNull()?.id,
+                            uiState.isLoading,
+                            uiState.isRefreshing,
+                            uiState.isLoadingMore,
+                            uiState.hasMore,
+                            uiState.error,
+                        ) {
+                            if (uiState.hasMore &&
+                                !uiState.isLoading &&
+                                !uiState.isRefreshing &&
+                                !uiState.isLoadingMore &&
+                                uiState.error == null
+                            ) {
+                                onLoadMore()
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AppStyle.dimens.lg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                uiState.isLoadingMore -> {
+                                    CircularProgressIndicator(
+                                        color = AppStyle.colors.accent,
+                                    )
+                                }
+
+                                uiState.isRefreshing -> {
+                                    Text(
+                                        text = "Refreshing posts…",
+                                        style = AppStyle.type.caption,
+                                        color = AppStyle.colors.textSecondary,
+                                    )
+                                }
+
+                                !uiState.hasMore -> {
+                                    Text(
+                                        text = "You're all caught up.",
+                                        style = AppStyle.type.caption,
+                                        color = AppStyle.colors.textSecondary,
+                                    )
+                                }
+
+                                else -> {
+                                    TextButton(onClick = onLoadMore) {
+                                        Text(
+                                            text = if (uiState.error != null) {
+                                                "Retry loading posts"
+                                            } else {
+                                                "Load more posts"
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

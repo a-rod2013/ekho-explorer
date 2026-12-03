@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.Flow
 interface FeedRepository {
     /** The loaded posts, already without posts from users the active user blocked or hid. */
     val posts: Flow<List<Post>>
+    /** Whether another page may contain posts. */
+    val hasMore: Flow<Boolean>
     suspend fun loadMore()
     suspend fun refresh()
     suspend fun vote(postId: String, tapped: Vote)

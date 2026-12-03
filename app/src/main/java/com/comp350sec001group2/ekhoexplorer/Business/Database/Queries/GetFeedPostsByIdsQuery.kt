@@ -7,7 +7,6 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PostFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PostMapper
 import com.google.firebase.firestore.FieldPath
 
-/** Retrieves the feed posts corresponding to a batch of active polls. */
 class GetFeedPostsByIdsQuery(
     private val postIds: List<String>,
 ) : FirestoreQuery<List<Post>>() {
@@ -18,7 +17,8 @@ class GetFeedPostsByIdsQuery(
 
         return db.getDocuments(
             query = db.collection(PostFields.COLLECTION)
-                .whereIn(FieldPath.documentId(), postIds),
+                .whereIn(FieldPath.documentId(), postIds)
+                .whereEqualTo(PostFields.IS_PUBLIC, true),
             limit = 30,
             reader = PostMapper,
         )

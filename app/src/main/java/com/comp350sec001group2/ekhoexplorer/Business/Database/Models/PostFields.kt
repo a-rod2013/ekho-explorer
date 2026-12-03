@@ -18,4 +18,5 @@ object PostFields {
     const val TYPE = "type"
     const val POLL_ID = "pollId"
     const val TYPE_VERIFICATION = "verification"
+    const val IS_PUBLIC = "isPublic"
 }

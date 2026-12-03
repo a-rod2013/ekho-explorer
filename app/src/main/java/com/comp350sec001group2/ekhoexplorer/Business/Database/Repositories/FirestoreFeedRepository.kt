@@ -31,6 +31,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Notifications.NotificationS
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.EncodedPhoto
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
@@ -48,6 +49,7 @@ class FirestoreFeedRepository(
     private data class FeedSnapshot(
         val userId: String = "",
         val posts: List<Post> = emptyList(),
+        val hasMore: Boolean = false,
     )
 
     private data class FeedSession(
@@ -73,6 +75,8 @@ class FirestoreFeedRepository(
                 snapshot.posts.filterNot { user.hidesPostsFrom(it.userId) }
             }
         }
+    override val hasMore: Flow<Boolean> =
+        state.map { it.hasMore }
 
     override suspend fun loadMore() {
         pagingMutex.withLock {
@@ -99,6 +103,15 @@ class FirestoreFeedRepository(
 
             if (candidates.isEmpty()) {
                 current.pager.acceptPage()
+
+                state.update { snapshot ->
+                    if (snapshot.userId == user.userId) {
+                        snapshot.copy(hasMore = current.pager.hasMore)
+                    } else {
+                        snapshot
+                    }
+                }
+
                 return@withLock
             }
 
@@ -109,6 +122,8 @@ class FirestoreFeedRepository(
                 return@withLock
             }
 
+            current.pager.acceptPage()
+
             state.update { snapshot ->
                 if (snapshot.userId != user.userId) {
                     snapshot
@@ -118,11 +133,10 @@ class FirestoreFeedRepository(
                     snapshot.copy(
                         posts = snapshot.posts +
                             fresh.filter { it.id !in known },
+                        hasMore = current.pager.hasMore,
                     )
                 }
             }
-
-            current.pager.acceptPage()
         }
     }
 
@@ -157,6 +171,7 @@ class FirestoreFeedRepository(
         state.value = FeedSnapshot(
             userId = user.userId,
             posts = fresh,
+            hasMore = replacement.pager.hasMore,
         )
     }
 
@@ -196,10 +211,35 @@ class FirestoreFeedRepository(
 
         val candidatePosts = mutableListOf<Post>()
 
+// Public polls can be queried together with an explicit visibility filter.
         for (ids in candidatePolls.map { it.id }.distinct().chunked(ID_BATCH_SIZE)) {
             candidatePosts.addAll(
                 service.execute(GetFeedPostsByIdsQuery(ids)),
             )
+        }
+
+// Own and approved-followed poll posts can also be private.
+// Read those individually so their actual document permissions are checked.
+        val loadedPostIds = candidatePosts.mapTo(HashSet()) { it.id }
+
+        for (poll in candidatePolls) {
+            val eligibleAuthor =
+                poll.ownerId == userId || poll.ownerId in followingIds
+
+            if (!eligibleAuthor || poll.id in loadedPostIds) continue
+
+            try {
+                val post = service.execute(GetPostQuery(poll.id))
+
+                if (post != null && loadedPostIds.add(post.id)) {
+                    candidatePosts.add(post)
+                }
+            } catch (e: FirestoreException) {
+                // Access may have been revoked since followingIds was loaded.
+                if (e.kind != FirestoreErrorKind.PERMISSION_DENIED) {
+                    throw e
+                }
+            }
         }
 
         // Some polls may have expired while the data was being loaded.
@@ -222,7 +262,7 @@ class FirestoreFeedRepository(
 
         val followingLoaders:
             List<suspend (PageCursor?) -> FeedPostPage<PageCursor>> =
-            followingIds.sorted().chunked(ID_BATCH_SIZE).map { authorIds ->
+            followingIds.sorted().chunked(FOLLOWING_AUTHOR_BATCH_SIZE).map { authorIds ->
 
                 val loader: suspend (PageCursor?) -> FeedPostPage<PageCursor> =
                     { cursor ->
@@ -447,5 +487,6 @@ class FirestoreFeedRepository(
     private companion object {
         const val PAGE_SIZE = 10
         const val ID_BATCH_SIZE = 30
+        const val FOLLOWING_AUTHOR_BATCH_SIZE = 5
     }
 }
