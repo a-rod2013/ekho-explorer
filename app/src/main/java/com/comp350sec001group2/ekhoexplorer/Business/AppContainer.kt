@@ -185,7 +185,10 @@ class AppContainer(
 
     val gamificationRepository = GamificationRepository(service)
 
-    val pollRepository: PollRepository = FirestorePollRepository(service)
+    val pollRepository: PollRepository = FirestorePollRepository(
+        service = service,
+        notifications = notificationService,
+    )
 
     val pinRepository: PinRepository = FirestorePinRepository(service)
 

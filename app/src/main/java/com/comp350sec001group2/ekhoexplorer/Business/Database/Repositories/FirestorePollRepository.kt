@@ -24,6 +24,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.Close
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Poll.PollPhotoPick
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Poll.PollRepository
 import com.comp350sec001group2.ekhoexplorer.Business.Journal.Poll.PollRules
+import com.comp350sec001group2.ekhoexplorer.Business.Notifications.NotificationService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 
@@ -31,6 +32,7 @@ class FirestorePollRepository(
     private val service: FirestoreService,
     private val ownerIdProvider: () -> String = { EhkoCache.activeUser.userId },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val notifications: NotificationService = NotificationService(service),
 ) : PollRepository {
 
     private fun me(): String = ownerIdProvider().takeIf { it.isNotBlank() }
@@ -85,6 +87,12 @@ class FirestorePollRepository(
                 isPublic = !profile.isPrivate,
             ),
         )
+
+        notifications.notifyFollowersOfPost(
+            postId = pollId,
+            authorId = ownerId,
+        )
+
         return pollId
     }
 

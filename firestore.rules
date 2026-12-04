@@ -183,6 +183,48 @@ service cloud.firestore {
       );
     }
 
+    function validFollowedPostNotification(d, notificationId, actorUid, recipientUid) {
+          let postPath = /databases/$(database)/documents/posts/$(d.postId);
+          let followPath = /databases/$(database)/documents/follows/$(recipientUid + '_' + actorUid);
+          let post = get(postPath).data;
+          let relationship = get(followPath).data;
+
+          return d.keys().hasOnly([
+            'type', 'actorId', 'actorName', 'actorAvatarUrl',
+            'postId', 'commentId', 'preview', 'read', 'createdAt'
+          ])
+          && d.keys().hasAll([
+            'type', 'actorId', 'actorName', 'postId',
+            'preview', 'read', 'createdAt'
+          ])
+          && d.type == 'FOLLOWED_POST'
+          && d.actorId == actorUid
+          && actorUid != recipientUid
+          && d.actorName is string
+          && d.actorName.size() <= 40
+          && d.postId is string
+          && d.postId.size() > 0
+          && d.postId.size() <= 128
+          && d.preview is string
+          && d.preview.size() <= 80
+          && d.read == false
+          && d.createdAt == request.time
+          && (!('actorAvatarUrl' in d) || d.actorAvatarUrl is string)
+          && d.get('commentId', '') == ''
+          && notificationId == 'followedpost_' + d.postId + '_' + actorUid
+          && exists(postPath)
+          && post.userId == actorUid
+          && post.createdAt is timestamp
+          && exists(followPath)
+          && relationship.followerId == recipientUid
+          && relationship.followingId == actorUid
+          && relationship.get('notifyPosts', false) == true
+          && relationship.get('notifyPostsSince', null) is timestamp
+          && relationship.notifyPostsSince <= post.createdAt
+          && relationship.createdAt is timestamp
+          && relationship.createdAt <= post.createdAt;
+        }
+
     // Accounts
 
     function validProfile(d) {
@@ -437,6 +479,16 @@ service cloud.firestore {
             userId
           )
         );
+
+        allow create: if signedIn()
+                && isAccountActive(request.auth.uid)
+                && request.resource.data.get('type', '') == 'FOLLOWED_POST'
+                && validFollowedPostNotification(
+                  request.resource.data,
+                  notificationId,
+                  request.auth.uid,
+                  userId
+                );
 
         allow create: if isAdmin()
         && validModerationNotification(
@@ -1455,7 +1507,22 @@ service cloud.firestore {
         || approvedRequest()
       );
 
-      allow update: if false;
+      allow update: if isUser(resource.data.followerId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'notifyPosts', 'notifyPostsSince'
+            ])
+            && request.resource.data.notifyPosts is bool
+            && (
+              (
+                request.resource.data.notifyPosts == true
+                && request.resource.data.notifyPostsSince == request.time
+              )
+              ||
+              (
+                request.resource.data.notifyPosts == false
+                && !('notifyPostsSince' in request.resource.data)
+              )
+            );
 
       allow delete: if signedIn()
       && (

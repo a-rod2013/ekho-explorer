@@ -371,7 +371,7 @@ class FirestoreFeedRepository(
 
         val isPublic = !profile.isPrivate
 
-        if (photos.isEmpty()) {
+        val postId = if (photos.isEmpty()) {
             service.execute(
                 AddFeedPostCommand(
                     userId = user.userId,
@@ -390,6 +390,8 @@ class FirestoreFeedRepository(
                 )
             }
 
+            val newPostId = FirestoreIds.newId()
+
             service.execute(
                 AddFeedPostWithPhotosBatch(
                     postId = FirestoreIds.newId(),
@@ -401,7 +403,14 @@ class FirestoreFeedRepository(
                     isPublic = isPublic,
                 ),
             )
+
+            newPostId
         }
+
+        notifications.notifyFollowersOfPost(
+            postId = postId,
+            authorId = user.userId,
+        )
 
         refresh()
     }
