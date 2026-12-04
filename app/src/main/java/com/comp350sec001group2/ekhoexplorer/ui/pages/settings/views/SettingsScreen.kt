@@ -130,6 +130,14 @@ fun SettingsScreen(
                 }
             }
 
+            if (onAdminDashboard != null) {
+                SettingsItem(
+                    title = "Admin dashboard",
+                    icon = Icons.Filled.AccountCircle,
+                    onClick = onAdminDashboard
+                )
+            }
+
             SettingsItem(
                 title = "Change password",
                 icon = Icons.Filled.Lock,
@@ -153,13 +161,6 @@ fun SettingsScreen(
                 checked = notificationEnabled,
                 onCheckedChange = onNotificationEnabledChange
             )
-            if (onAdminDashboard != null) {
-                SettingsItem(
-                    title = "Admin dashboard",
-                    icon = Icons.Filled.AccountCircle,
-                    onClick = onAdminDashboard
-                )
-            }
 
             // Appearance preferences
             HorizontalDivider(color = colors.divider)
