@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -97,7 +98,8 @@ fun UserProfileScreen(
             modifier = modifier,
             canFollow = viewModel.canFollow,
             onToggleFollow = viewModel::toggleFollow,
-            canInteract = activeUser.canInteract
+            canInteract = activeUser.canInteract,
+            onPostNotificationsChange = viewModel::setPostNotificationsEnabled,
         )
 
         selectedPost?.let { selected ->
@@ -149,6 +151,7 @@ fun UserProfileScreenContent(
     canFollow: Boolean = false,
     onToggleFollow: () -> Unit = {},
     canInteract: Boolean = true,
+    onPostNotificationsChange: (Boolean) -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -349,6 +352,39 @@ fun UserProfileScreenContent(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Follow")
+                            }
+                        }
+
+                        if (uiState.isFollowing == true) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = AppStyle.dimens.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Notify me about new posts",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AppStyle.colors.textPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+
+                                Switch(
+                                    checked = uiState.postNotificationsEnabled == true,
+                                    onCheckedChange = onPostNotificationsChange,
+                                    enabled =
+                                        uiState.postNotificationsEnabled != null &&
+                                            !uiState.isSavingPostNotifications &&
+                                            !uiState.isUpdatingFollow,
+                                )
+                            }
+
+                            uiState.postNotificationsErrorMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
                             }
                         }
 

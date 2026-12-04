@@ -16,12 +16,21 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.UserR
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.NoPhotoLoader
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoLoader
 import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+private data class FeedPagingState(
+    val initialLoading: Boolean,
+    val refreshing: Boolean,
+    val loadingMore: Boolean,
+    val hasMore: Boolean,
+)
 
 class FeedViewModel(
     private val repository: FeedRepository,
@@ -39,35 +48,69 @@ class FeedViewModel(
     private val error = MutableStateFlow<FirestoreErrorKind?>(null)
     private val refreshing = MutableStateFlow(false)
     private val loading = MutableStateFlow(true)
+    private val loadingMore = MutableStateFlow(false)
+
+    private var pageJob: Job? = null
+
+    private val pagingState = combine(
+        loading,
+        refreshing,
+        loadingMore,
+        repository.hasMore,
+    ) { initial, refresh, more, remaining ->
+        FeedPagingState(
+            initialLoading = initial,
+            refreshing = refresh,
+            loadingMore = more,
+            hasMore = remaining,
+        )
+    }
+
 
     val uiState: StateFlow<FeedUIState> =
         combine(
             repository.posts,
             query,
             error,
-            combine(loading, refreshing) { l, r -> l to r },
+            pagingState,
             EhkoCache.activeUserFlow,
-        ) { posts, q, e, (l, r), user ->
+        ) { posts, q, failure, paging, user ->
             FeedUIState(
                 posts = posts,
                 query = q,
-                error = e,
-                isRefreshing = r,
+                error = failure,
+                isRefreshing = paging.refreshing,
                 currentUserId = user.userId,
                 currentUserName = user.userName,
-                isLoading = l,
-                hasHiddenUsers = user.blockedUserIds.isNotEmpty() || user.hiddenUserIds.isNotEmpty(),
-            )
+                isLoading = paging.initialLoading,
+                hasHiddenUsers = user.blockedUserIds.isNotEmpty() ||
+                    user.hiddenUserIds.isNotEmpty(),
+                isLoadingMore = paging.loadingMore,
+                hasMore = paging.hasMore,
+
+                )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FeedUIState())
 
     init { loadMore() }
 
     fun onQueryChange(newQuery: String) { query.value = newQuery }
-    fun loadMore() = launchGuarded {
-        try {
-            repository.loadMore()
-        } finally {
-            loading.value = false
+    /** Allows only one page request at a time. */
+    fun loadMore() {
+        if (pageJob?.isActive == true || refreshing.value) return
+
+        pageJob = viewModelScope.launch {
+            loadingMore.value = true
+            error.value = null
+
+            try {
+                repository.loadMore()
+            } catch (e: FirestoreException) {
+                Log.e("FeedPaging", "Feed request failed: ${e.kind}", e)
+                error.value = e.kind
+            } finally {
+                loading.value = false
+                loadingMore.value = false
+            }
         }
     }
     fun onVote(postId: String, tapped: Vote) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.vote(postId, tapped) }
@@ -76,13 +119,23 @@ class FeedViewModel(
     fun onHideUser(userId: String) = launchGuarded { relations.hidePostsFrom(userId) }
     fun onBlockUser(userId: String) = launchGuarded { relations.block(userId) }
 
-    /** Pull to refresh. [uiState].isRefreshing drives the spinner. */
-    fun onRefresh() = launchGuarded {
+    /** Cancels an unfinished page request before rebuilding the feed. */
+    fun onRefresh() {
+        if (refreshing.value) return
         refreshing.value = true
-        try {
-            repository.refresh()
-        } finally {
-            refreshing.value = false
+
+        viewModelScope.launch {
+            try {
+                pageJob?.cancelAndJoin()
+                repository.refresh()
+                error.value = null
+            } catch (e: FirestoreException) {
+                Log.e("FeedPaging", "Feed request failed: ${e.kind}", e)
+                error.value = e.kind
+            } finally {
+                loading.value = false
+                refreshing.value = false
+            }
         }
     }
 
