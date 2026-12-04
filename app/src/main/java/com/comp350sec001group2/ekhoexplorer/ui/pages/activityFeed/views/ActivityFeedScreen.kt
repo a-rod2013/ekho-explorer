@@ -92,7 +92,16 @@ fun FeedScreen(
     }
 
     commentsPostId?.let { postId ->
-        CommentsSheet(postId = postId, onDismiss = { commentsPostId = null })
+        CommentsSheet(
+            postId = postId,
+            onDismiss = { commentsPostId = null },
+            onUserClick = { userId ->
+                if (userId.isNotBlank()) {
+                    commentsPostId = null
+                    onUserClick(userId)
+                }
+            },
+        )
     }
 }
 
