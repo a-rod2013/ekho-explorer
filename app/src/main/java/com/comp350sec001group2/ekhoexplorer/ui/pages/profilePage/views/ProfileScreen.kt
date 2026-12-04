@@ -520,7 +520,7 @@ private fun ProfilePostThumbnail(
 
         value = if (post.photoCount > 0) {
             try {
-                val bytes = photoLoader.load(post.id, 0)
+                val bytes = photoLoader.load(post.id, 0, post.photoCount)
 
                 if (bytes != null) {
                     ThumbnailState.Loaded(bytes)
@@ -564,10 +564,10 @@ private fun ProfilePostThumbnail(
                 val bytes =
                     (photoState as ThumbnailState.Loaded).bytes
 
-                val request = remember(context, bytes, post.id) {
+                val request = remember(context, bytes, post.id, post.photoCount) {
                     ImageRequest.Builder(context)
                         .data(ByteBuffer.wrap(bytes))
-                        .memoryCacheKey("photo:${post.id}:0")
+                        .memoryCacheKey("photo:${post.id}:0:${post.photoCount}:${bytes.contentHashCode()}")
                         .build()
                 }
 

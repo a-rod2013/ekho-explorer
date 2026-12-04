@@ -19,5 +19,6 @@ object PostMapper : DocumentReader<Post> {
         type = doc.stringOrNull(PostFields.TYPE) ?: "",
         pollId = doc.stringOrNull(PostFields.POLL_ID) ?: "",
         createdAtMillis = doc.dateOrNull(PostFields.CREATED_AT)?.time ?: 0L,
-    )
+        isPublic = doc.booleanOrNull(PostFields.IS_PUBLIC) ?: true,
+        )
 }

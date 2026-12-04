@@ -1,8 +1,38 @@
 package com.comp350sec001group2.ekhoexplorer.ui.navigation.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminDashboardScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminReportsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminModerationHistoryScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.notifications.views.FollowRequestsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.ThemeSettingsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import com.comp350sec001group2.ekhoexplorer.ui.theme.ThemeMode
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.BanAppealRequest
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.SupportRequestStatus
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.runtime.Composable
+import com.comp350sec001group2.ekhoexplorer.ui.pages.auth.viewmodels.AccountBannedViewModel
+import com.comp350sec001group2.ekhoexplorer.ui.pages.auth.viewmodels.accountBannedViewModelFactory
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,20 +85,59 @@ import com.comp350sec001group2.ekhoexplorer.ui.components.AccountMenu
 import com.comp350sec001group2.ekhoexplorer.ui.pages.gamification.views.GamificationMain
 import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.ProfileViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.profileViewModelFactory
+import androidx.compose.material3.Text
+import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminUserManagementScreen
+import androidx.compose.foundation.layout.Column
+import com.comp350sec001group2.ekhoexplorer.ui.components.AccountSuspensionBanner
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.SettingsScreen
+import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 
 
 @Composable
 fun AppNavigation(
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     sessionViewModel: SessionViewModel = viewModel(factory = sessionViewModelFactory),
 ) {
     val authState by sessionViewModel.authState.collectAsStateWithLifecycle()
 
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
+
+    var initialCheckFinished by remember(activeUser.userId) {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(activeUser.userId) {
+        if (activeUser.isSignedIn) {
+            delay(5000L)
+            initialCheckFinished = true
+        }
+    }
+
+    LaunchedEffect(activeUser.accountStatusVerified, activeUser.userId) {
+        if (activeUser.accountStatusVerified) {
+            initialCheckFinished = true
+        }
+    }
+
     if (authState is AuthState.Checking) {
         SplashScreen()
+    } else if (
+        authState is AuthState.SignedIn &&
+        !initialCheckFinished &&
+        !activeUser.isBanned
+    ) {
+        SplashScreen()
+    } else if (authState is AuthState.SignedIn && activeUser.isBanned) {
+        AccountBannedScreen(onSignOut = sessionViewModel::signOut)
     } else {
         AppNavHost(
             authState = authState,
-            onSignOut = sessionViewModel::signOut
+            onSignOut = sessionViewModel::signOut,
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange
         )
     }
 }
@@ -76,9 +145,13 @@ fun AppNavigation(
 @Composable
 private fun AppNavHost(
     authState: AuthState,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit
 ) {
     val navController = rememberNavController()
+
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
 
     val profileViewModel: ProfileViewModel = viewModel(
         factory = profileViewModelFactory
@@ -129,7 +202,10 @@ private fun AppNavHost(
     Scaffold(
         topBar = {
             if (showBottomBar) {
-                AppHeader(
+                Column(
+                    modifier = Modifier.statusBarsPadding()
+                ) {
+                    AppHeader(
                     unreadNotifications = unreadNotifications,
                     onMarkAllRead = notificationsViewModel::onMarkAllRead,
                     canMarkAllRead = notificationsState.unreadCount > 0,
@@ -149,30 +225,25 @@ private fun AppNavHost(
                             launchSingleTop = true
                         }
                     },
-                    accountMenu = if (currentDestination == Screen.Profile.destination) {
-                        {
-                            AccountMenu(
-                                username = profileUiState.username,
-                                onSignOut = onSignOut,
-                                onChangePassword = {
-                                    navController.navigate(Screen.ChangePassword.destination)
-                                },
-                                onRequestUsernameChange = {
-                                    navController.navigate(Screen.UsernameChange.destination)
-                                },
-                                journal = com.comp350sec001group2.ekhoexplorer.ui.components.JournalMenuSettings(
-                                    journalPrivate = privacyState.journalPrivate,
-                                    busy = privacyState.busy,
-                                    message = privacyState.message,
-                                    onSetPrivate = privacyViewModel::onSetPrivate,
-                                    onClearPins = privacyViewModel::onClearPins,
-                                    onMessageShown = privacyViewModel::onMessageShown,
-                                )
-                            )
-                        }
-                    } else {
-                        null
-                    },
+                        accountMenu = if (currentDestination == Screen.Profile.destination) {
+                            {
+                                IconButton(
+                                    onClick = {
+                                        navController.navigate(Screen.Settings.destination) {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = "Open settings",
+                                        tint = AppStyle.colors.textSecondary
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
 
                     onSearchClick = {
                         when (currentDestination) {
@@ -198,6 +269,10 @@ private fun AppNavHost(
                     isJournal = currentDestination == Screen.Journal.destination,
                     isFeed = currentDestination == Screen.Feed.destination,
                     pageTitle = when (currentDestination) {
+                        Screen.AdminDashboard.destination -> "Admin Dashboard"
+                        Screen.AdminUserManagement.destination -> "User Management"
+                        Screen.AdminReports.destination -> "Reports"
+                        Screen.AdminModerationHistory.destination -> "Moderation History"
                         Screen.Journal.destination -> "Field Journal"
                         Screen.JournalCard.destination -> "Species Card"
                         Screen.JournalNew.destination -> "New Observation"
@@ -206,32 +281,49 @@ private fun AppNavHost(
                         Screen.Map.destination -> "Map"
                         Screen.Feed.destination -> "Feed"
                         Screen.Notifications.destination -> "Notifications"
+                        Screen.FollowRequests.destination -> "Follow requests"
                         Screen.Activity.destination -> "Activity"
                         Screen.AllTrails.destination -> "All Trails"
                         Screen.TrailDetail.destination -> "Trail Details"
                         Screen.Profile.destination -> "Profile"
+
                         Screen.VisitorJournal.destination -> "Species Cards"
                         Screen.VisitorCard.destination -> "Species Card"
                         Screen.Games.destination -> "Games"
+
+                        Screen.ThemeSettings.destination -> "Theme"
+
                         else -> null
                     },
                     onBackClick = if (
+                        currentDestination == Screen.ThemeSettings.destination ||
+                        currentDestination == Screen.Settings.destination ||
                         currentDestination == Screen.Species.destination ||
                         currentDestination == Screen.JournalCard.destination ||
                         currentDestination == Screen.JournalNew.destination ||
                         currentDestination == Screen.Notifications.destination ||
+                        currentDestination == Screen.FollowRequests.destination ||
                         currentDestination == Screen.SpeciesDetails.destination ||
                         currentDestination == Screen.AllTrails.destination ||
                         currentDestination == Screen.TrailDetail.destination ||
                         currentDestination == Screen.VisitorJournal.destination ||
                         currentDestination == Screen.VisitorCard.destination ||
-                        currentDestination == Screen.Games.destination
+                        currentDestination == Screen.Games.destination ||
+                        currentDestination == Screen.AdminDashboard.destination ||
+                        currentDestination == Screen.AdminUserManagement.destination ||
+                        currentDestination == Screen.AdminReports.destination ||
+                        currentDestination == Screen.AdminModerationHistory.destination
                     ) {
                         { navController.popBackStack() }
                     } else {
                         null
                     }
-                )
+                    )
+
+                    if (activeUser.isSuspended) {
+                        AccountSuspensionBanner()
+                    }
+                }
             }
         },
         bottomBar = {
@@ -492,6 +584,35 @@ private fun AppNavHost(
                     NotificationsScreen(
                         onBack = {
                             navController.popBackStack()
+                        },
+                        onOpenFollowRequests = {
+                            navController.navigate(Screen.FollowRequests.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenUserProfile = { userId ->
+                            if (userId == EhkoCache.activeUser.userId) {
+                                navController.navigate(Screen.Profile.destination) {
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navController.navigate(Screen.UserProfile.route(userId)) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    )
+                }
+
+                // Displays incoming follow requests.
+                composable(Screen.FollowRequests.destination) {
+                    FollowRequestsScreen(
+                        onOpenUserProfile = { userId ->
+                            navController.navigate(
+                                Screen.UserProfile.route(userId)
+                            ) {
+                                launchSingleTop = true
+                            }
                         }
                     )
                 }
@@ -544,6 +665,65 @@ private fun AppNavHost(
                     )
                 }
 
+                composable(Screen.Settings.destination) {
+                    SettingsScreen(
+                        journal = JournalMenuSettings(
+                            journalPrivate = privacyState.journalPrivate,
+                            busy = privacyState.busy,
+                            message = privacyState.message,
+                            onSetPrivate = privacyViewModel::onSetPrivate,
+                            onClearPins = privacyViewModel::onClearPins,
+                            onMessageShown = privacyViewModel::onMessageShown
+                        ),
+
+                        username = profileUiState.username,
+
+                        onOpenTheme = {
+                            navController.navigate(Screen.ThemeSettings.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+
+                        notificationEnabled = notificationsState.notificationsEnabled,
+                        onNotificationEnabledChange = notificationsViewModel::onSetEnabled,
+
+                        accountPrivate = profileUiState.isPrivate,
+                        isSavingAccountPrivacy = profileUiState.isSavingPrivacy,
+                        onAccountPrivacyChange = profileViewModel::setAccountPrivacy,
+                        accountPrivacyError = profileUiState.privacyErrorMessage,
+                        onAdminDashboard = if (
+                            activeUser.isSignedIn && activeUser.isAdmin
+                        ) {
+                            {
+                                navController.navigate(Screen.AdminDashboard.destination) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        } else {
+                            null
+                        },
+
+                        onChangePassword = {
+                            navController.navigate(Screen.ChangePassword.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onRequestUsernameChange = {
+                            navController.navigate(Screen.UsernameChange.destination) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onSignOut = onSignOut
+                    )
+                }
+
+                composable(Screen.ThemeSettings.destination) {
+                    ThemeSettingsScreen(
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange
+                    )
+                }
+
                 composable(Screen.UserProfile.destination) { entry ->
                     val userId = entry.arguments?.getString("userId").orEmpty()
                     UserProfileScreen(
@@ -577,6 +757,49 @@ private fun AppNavHost(
                     )
                 }
 
+                composable(Screen.AdminDashboard.destination) {
+                    if (activeUser.isSignedIn && activeUser.isAdmin) {
+                        AdminDashboardScreen(
+                            onUserManagement = {
+                                navController.navigate(Screen.AdminUserManagement.destination)
+                            },
+                            onReports = {
+                                navController.navigate(Screen.AdminReports.destination)
+                            },
+                            onModerationHistory = {
+                                navController.navigate(Screen.AdminModerationHistory.destination)
+                            }
+                        )
+                    } else {
+                        Text("Access denied")
+                    }
+                }
+
+                composable(Screen.AdminUserManagement.destination) {
+                    if (activeUser.isSignedIn && activeUser.isAdmin) {
+                        AdminUserManagementScreen()
+                    } else {
+                        Text("Access denied")
+                    }
+                }
+
+                composable(Screen.AdminReports.destination) {
+                    if (activeUser.isSignedIn && activeUser.isAdmin) {
+                        AdminReportsScreen()
+                    } else {
+                        Text("Access denied")
+                    }
+                }
+
+
+                composable(Screen.AdminModerationHistory.destination) {
+                    if (activeUser.isSignedIn && activeUser.isAdmin) {
+                        AdminModerationHistoryScreen()
+                    } else {
+                        Text("Access denied")
+                    }
+                }
+
                 composable(Screen.UsernameChange.destination) {
                     UsernameChangeScreen(onBack = { navController.popBackStack() })
                 }
@@ -587,7 +810,7 @@ private fun AppNavHost(
                         viewModel = viewModel(factory = changePasswordViewModelFactory),
                         title = "Change your password",
                         subtitle = "We will email a link to your account address so you can choose a new password.",
-                        backLabel = "Back to profile",
+                        backLabel = "Back to settings",
                     )
                 }
             }
@@ -595,3 +818,236 @@ private fun AppNavHost(
     }
 }
 
+
+
+@Composable
+private fun AccountBannedScreen(
+    onSignOut: () -> Unit,
+    bannedViewModel: AccountBannedViewModel =
+        viewModel(factory = accountBannedViewModelFactory)
+) {
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
+    val actionId = activeUser.lastStatusActionId
+
+    var banReason by remember(activeUser.userId, actionId) {
+        mutableStateOf<String?>(null)
+    }
+
+    var isLoading by remember(activeUser.userId, actionId) {
+        mutableStateOf(true)
+    }
+
+    LaunchedEffect(activeUser.userId, actionId, activeUser.accountStatusVerified) {
+        if (actionId != null && activeUser.accountStatusVerified) {
+            do {
+                banReason = bannedViewModel.getBanReason(actionId)
+                isLoading = false
+
+                if (banReason == null) {
+                    delay(30000L)
+                }
+            } while (banReason == null)
+        } else {
+            isLoading = false
+        }
+    }
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Account Banned",
+                style = androidx.compose.material3.MaterialTheme.typography.headlineMedium
+            )
+
+            Text(
+                text = "Your account has been permanently banned.",
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+
+            Text(
+                text = when {
+                    isLoading -> "Retrieving ban reason..."
+                    banReason != null -> "Reason: $banReason"
+                    else -> "Unable to retrieve your ban reason. Please check your internet connection and try again."
+                },
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+
+            if (actionId != null && activeUser.accountStatusVerified) {
+                androidx.compose.runtime.key(activeUser.userId, actionId) {
+                    BanAppealSection(
+                        userId = activeUser.userId,
+                        actionId = actionId,
+                        bannedViewModel = bannedViewModel
+                    )
+                }
+            }
+
+            androidx.compose.material3.Button(onClick = onSignOut) {
+                Text("Sign Out")
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun BanAppealSection(
+    userId: String,
+    actionId: String,
+    bannedViewModel: AccountBannedViewModel,
+) {
+    val scope = rememberCoroutineScope()
+
+    var appeal by remember { mutableStateOf<BanAppealRequest?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var submitting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var showDialog by remember { mutableStateOf(false) }
+    var reason by remember { mutableStateOf("") }
+    var refresh by remember { mutableStateOf(0) }
+
+    LaunchedEffect(refresh) {
+        loading = true
+        error = null
+
+        try {
+            appeal = withTimeout(15000L) {
+                bannedViewModel.getBanAppeal(userId, actionId)
+            }
+        } catch (e: TimeoutCancellationException) {
+            error = "Unable to retrieve your appeal status."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = "Unable to retrieve your appeal status."
+        } finally {
+            loading = false
+        }
+    }
+
+    when {
+        loading -> Text("Checking appeal status...")
+
+        submitting -> Text("Submitting appeal...")
+
+        error != null -> {
+            Text(
+                text = error.orEmpty(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+
+            TextButton(onClick = { refresh++ }) {
+                Text("Retry")
+            }
+        }
+
+        appeal == null -> {
+            androidx.compose.material3.Button(
+                onClick = { showDialog = true }
+            ) {
+                Text("Request Review")
+            }
+        }
+
+        appeal?.status == SupportRequestStatus.PENDING -> {
+            Text(
+                text = "Your appeal is awaiting admin review.",
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+
+            TextButton(onClick = { refresh++ }) {
+                Text("Check Status")
+            }
+        }
+
+        appeal?.status == SupportRequestStatus.REJECTED -> {
+            Text("Your appeal was reviewed and denied.")
+
+            appeal?.adminNote?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = it,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+
+        appeal?.status == SupportRequestStatus.APPROVED -> {
+            Text("Your appeal has been approved.")
+        }
+    }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!submitting) showDialog = false
+            },
+            title = { Text("Request Account Review") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text("Explain why your account should be reviewed.")
+
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = {
+                            if (it.length <= 500) reason = it
+                        },
+                        label = { Text("Explanation") },
+                        supportingText = { Text("${reason.length}/500") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 5
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = reason.isNotBlank() && !submitting,
+                    onClick = {
+                        submitting = true
+                        showDialog = false
+
+                        scope.launch {
+                            try {
+                                withTimeout(15000L) {
+                                    bannedViewModel.submitBanAppeal(
+                                        userId,
+                                        actionId,
+                                        reason
+                                    )
+                                }
+
+                                reason = ""
+                                refresh++
+                            } catch (e: TimeoutCancellationException) {
+                                error = "Submission could not be confirmed. Check your appeal status."
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = "Unable to confirm submission. Check your appeal status."
+                            } finally {
+                                submitting = false
+                            }
+                        }
+                    }
+                ) {
+                    Text("Submit")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDialog = false }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}

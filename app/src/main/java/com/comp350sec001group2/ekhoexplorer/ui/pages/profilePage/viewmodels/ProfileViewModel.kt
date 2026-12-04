@@ -1,7 +1,10 @@
 
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels
 
-
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,21 +17,16 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.comp350sec001group2.ekhoexplorer.Business.AppContainer
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
-import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoLoader
+import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.coroutines.cancellation.CancellationException
-import java.util.Locale
-import java.text.SimpleDateFormat
-import java.util.Date
-import android.content.ContentResolver
-import android.net.Uri
-import java.io.IOException
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class ProfileUiState(
@@ -43,11 +41,17 @@ data class ProfileUiState(
     val followerCount: Int? = null,
     val followingCount: Int? = null,
     val isFollowing: Boolean? = null,
+    val isFollowRequestPending: Boolean? = null,
+    val pendingFollowRequestEventId: String? = null,
+    val targetAccountPrivate: Boolean = false,
     val isUpdatingFollow: Boolean = false,
     val followErrorMessage: String? = null,
     val species: Int = 0,
     val verifiedSpecies: Int? = null,
     val journalPrivate: Boolean = false,
+    val isPrivate: Boolean = false,
+    val isSavingPrivacy: Boolean = false,
+    val privacyErrorMessage: String? = null,
     val posts: List<Post> = emptyList(),
     val isLoading: Boolean = true,
     val isSavingBio: Boolean = false,
@@ -62,7 +66,6 @@ data class ProfileUiState(
 
 class ProfileViewModel(
     private val container: AppContainer
-
 ) : ViewModel() {
 
     val photos: PhotoLoader = container.photoRepository
@@ -71,6 +74,7 @@ class ProfileViewModel(
         SimpleDateFormat("MMMM yyyy", Locale.getDefault())
 
     var uiState by mutableStateOf(ProfileUiState())
+
     private var loadedUserId: String? = null
         private set
 
@@ -120,7 +124,7 @@ class ProfileViewModel(
 
         viewModelScope.launch {
             try {
-                // Read and compress the image
+                // Read and compress the image.
                 val photos = container.photoPreparer.prepare(
                     listOf {
                         contentResolver.openInputStream(uri)
@@ -168,14 +172,13 @@ class ProfileViewModel(
                 }
             }
         }
-
     }
 
     private suspend fun loadAvatar(userId: String) {
         try {
             val avatar = container.getUserAvatar(userId)
 
-            val bitmap = avatar?. let {
+            val bitmap = avatar?.let {
                 withContext(Dispatchers.Default) {
                     BitmapFactory.decodeByteArray(
                         it.bytes,
@@ -201,7 +204,6 @@ class ProfileViewModel(
     }
 
     private suspend fun loadUserPosts(userId: String) {
-
         uiState = uiState.copy(
             isLoadingPosts = true,
             postsErrorMessage = null
@@ -220,7 +222,8 @@ class ProfileViewModel(
                     myVote = existingVotes[post.id] ?: Vote.NONE
                 )
             }.sortedWith(
-                compareByDescending<Post> { it.createdAtMillis }.thenByDescending { it.id }
+                compareByDescending<Post> { it.createdAtMillis }
+                    .thenByDescending { it.id }
             )
 
             if (loadedUserId == userId &&
@@ -255,15 +258,24 @@ class ProfileViewModel(
     init {
         viewModelScope.launch {
             EhkoCache.activeUserFlow.collectLatest { activeUser ->
-                if (activeUser.isSignedIn) {
-                    container.journalCardRepository.observeCards().collect { update ->
-                        uiState = uiState.copy(
-                            observations = update.value.sumOf { it.observationCount },
-                            verifiedSpecies = update.value.count { it.verified },
-                        )
+                if (activeUser.isSignedIn && !activeUser.isBanned) {
+                    try {
+                        container.journalCardRepository.observeCards().collect { update ->
+                            uiState = uiState.copy(
+                                observations = update.value.sumOf { it.observationCount },
+                                verifiedSpecies = update.value.count { it.verified },
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("ProfileViewModel", "Could not load journal cards", e)
                     }
                 } else {
-                    uiState = uiState.copy(observations = 0)
+                    uiState = uiState.copy(
+                        observations = 0,
+                        verifiedSpecies = null
+                    )
                 }
             }
         }
@@ -301,13 +313,14 @@ class ProfileViewModel(
                             username = profile.username,
                             bio = profile.bio,
                             bioDraft = profile.bio,
+                            isPrivate = profile.isPrivate,
                             joinDate = profile.createdAt?.let { date ->
                                 joinDateFormatter.format(date)
                             } ?: "",
                             isLoading = false,
                             errorMessage = null
-
                         )
+
                         loadFollowStats(activeUser.userId)
                         loadAvatar(activeUser.userId)
                         loadUserPosts(activeUser.userId)
@@ -316,6 +329,7 @@ class ProfileViewModel(
                     throw e
                 } catch (e: Exception) {
                     Log.w("ProfileViewModel", "Could not load profile", e)
+
                     uiState = uiState.copy(
                         isLoading = false,
                         errorMessage = "Could not load profile."
@@ -330,7 +344,10 @@ class ProfileViewModel(
     }
 
     fun saveBio() {
-        if (uiState.isSavingBio || uiState.isLoading || !uiState.isEditingBio) {
+        if (uiState.isSavingBio ||
+            uiState.isLoading ||
+            !uiState.isEditingBio
+        ) {
             return
         }
 
@@ -359,7 +376,9 @@ class ProfileViewModel(
             try {
                 container.updateUserBio(userId, newBio)
 
-                if (loadedUserId == userId && EhkoCache.activeUser.userId == userId) {
+                if (loadedUserId == userId &&
+                    EhkoCache.activeUser.userId == userId
+                ) {
                     uiState = uiState.copy(
                         bio = newBio,
                         bioDraft = newBio,
@@ -373,10 +392,84 @@ class ProfileViewModel(
             } catch (e: Exception) {
                 Log.w("ProfileViewModel", "Could not save bio", e)
 
-                if (loadedUserId == userId && EhkoCache.activeUser.userId == userId) {
+                if (loadedUserId == userId &&
+                    EhkoCache.activeUser.userId == userId
+                ) {
                     uiState = uiState.copy(
                         isSavingBio = false,
-                        errorMessage = "Could not save bio. Please try again."
+                        errorMessage =
+                            "Could not save bio. Please try again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun setAccountPrivacy(isPrivate: Boolean) {
+        if (uiState.isLoading || uiState.isSavingPrivacy) return
+
+        val userId = loadedUserId ?: return
+        val activeUser = EhkoCache.activeUser
+
+        if (!activeUser.isSignedIn || activeUser.userId != userId) {
+            return
+        }
+
+        if (uiState.isPrivate == isPrivate) return
+
+        uiState = uiState.copy(
+            isSavingPrivacy = true,
+            privacyErrorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                container.updateAccountPrivacy(userId, isPrivate)
+
+                if (loadedUserId == userId &&
+                    EhkoCache.activeUser.isSignedIn &&
+                    EhkoCache.activeUser.userId == userId
+                ) {
+                    uiState = uiState.copy(
+                        isPrivate = isPrivate,
+                        isSavingPrivacy = false,
+                        privacyErrorMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(
+                    "ProfileViewModel",
+                    "Could not update account privacy",
+                    e
+                )
+
+                Log.e(
+                    "PrivacyDebug",
+                    "Privacy update failed: ${e.message}",
+                    e
+                )
+
+                if (loadedUserId == userId &&
+                    EhkoCache.activeUser.isSignedIn &&
+                    EhkoCache.activeUser.userId == userId
+                ) {
+                    uiState = uiState.copy(
+                        isSavingPrivacy = false,
+
+                        privacyErrorMessage = buildString {
+                            append("Privacy update failed: ")
+                            append(e.message ?: e.javaClass.simpleName)
+
+                            var cause = e.cause
+                            while (cause != null) {
+                                append(" | Caused by: ")
+                                append(cause.message ?: cause.javaClass.simpleName)
+                                cause = cause.cause
+                            }
+                        }
+
                     )
                 }
             }
@@ -384,7 +477,6 @@ class ProfileViewModel(
     }
 
     fun startEditingBio() {
-
         Log.d(
             "ProfileViewModel",
             "Edit clicker: isLoading =${uiState.isLoading}, loadedUserId=${loadedUserId != null}"
@@ -462,20 +554,23 @@ class ProfileViewModel(
 
         if (!EhkoCache.activeUser.isSignedIn ||
             EhkoCache.activeUser.userId != userId
-        ) return
+        ) {
+            return
+        }
 
         viewModelScope.launch {
             loadUserPosts(userId)
         }
     }
 
-
     fun onDeletePost(postId: String, onDeleted: () -> Unit) {
         val userId = loadedUserId ?: return
 
         if (!EhkoCache.activeUser.isSignedIn ||
             EhkoCache.activeUser.userId != userId ||
-            uiState.posts.none { it.id == postId && it.userId == userId }
+            uiState.posts.none {
+                it.id == postId && it.userId == userId
+            }
         ) {
             return
         }
@@ -488,7 +583,9 @@ class ProfileViewModel(
                     EhkoCache.activeUser.userId == userId
                 ) {
                     uiState = uiState.copy(
-                        posts = uiState.posts.filterNot { it.id == postId },
+                        posts = uiState.posts.filterNot {
+                            it.id == postId
+                        },
                         postsErrorMessage = null
                     )
 
@@ -507,10 +604,9 @@ class ProfileViewModel(
             }
         }
     }
-
-
 }
 
+// Creates the ViewModel using the existing application container.
 val profileViewModelFactory = viewModelFactory {
     initializer {
         val app = this[APPLICATION_KEY] as EkhoApp

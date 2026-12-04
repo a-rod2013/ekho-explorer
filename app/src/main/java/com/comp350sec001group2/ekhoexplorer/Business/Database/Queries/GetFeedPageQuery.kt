@@ -1,3 +1,4 @@
+
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Queries
 
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
@@ -12,6 +13,7 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.Filter
 import com.google.firebase.firestore.Query
 
+// Retrieves public posts for the activity feed.
 class GetFeedPageQuery(
     pageSize: Int = 10,
     after: PageCursor? = null,

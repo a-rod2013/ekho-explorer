@@ -4,7 +4,11 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null
+      && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || usersDoc(request.auth.uid).get('accountStatus', 'active') != 'banned'
+      );
     }
 
     function isUser(uid) {
@@ -14,103 +18,217 @@ service cloud.firestore {
     // The author of the post, looked up from the post document.
     function isPostAuthor(postId) {
       return signedIn()
-        && get(
-          /databases/$(database)/documents/posts/$(postId)
-        ).data.userId == request.auth.uid;
+      && get(
+        /databases/$(database)/documents/posts/$(postId)
+      ).data.userId == request.auth.uid;
+    }
+
+    function adminPostRemoval(postId) {
+      let path = /databases/$(database)/documents/posts/$(postId);
+
+      return isAdmin()
+      && exists(path)
+      && get(path).data.get('type', '') != 'verification'
+      && !existsAfter(path);
     }
 
     function counterStepOk(newData, oldData, field) {
       return !(field in newData.diff(oldData).affectedKeys())
-        || (newData[field] is int
-            && newData[field] >= 0
-            && newData[field] - oldData.get(field, 0) <= 1
-            && newData[field] - oldData.get(field, 0) >= -1);
+      || (newData[field] is int
+      && newData[field] >= 0
+      && newData[field] - oldData.get(field, 0) <= 1
+      && newData[field] - oldData.get(field, 0) >= -1);
     }
 
     function validVoteNotificationId(notificationId, baseId) {
       let prefix = baseId + '_event_';
       return notificationId == baseId
-        || (
-          notificationId.size() == prefix.size() + 36
-          && notificationId[0:prefix.size()] == prefix
-          && notificationId[prefix.size():notificationId.size()]
-              .matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
-        );
+      || (
+        notificationId.size() == prefix.size() + 36
+        && notificationId[0:prefix.size()] == prefix
+        && notificationId[prefix.size():notificationId.size()]
+          .matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+      );
+    }
+    function validModerationNotification(d, recipientId) {
+      let path = /databases/$(database)/documents/posts/$(d.postId);
+      let before = get(path).data;
+
+      return d.keys().hasAll([
+        'type', 'actorId', 'actorName',
+        'postId', 'preview', 'read', 'createdAt'
+      ])
+      && d.keys().hasOnly([
+        'type', 'actorId', 'actorName',
+        'postId', 'preview', 'read', 'createdAt'
+      ])
+      && d.type in ['POST_REMOVED', 'PHOTO_REMOVED']
+      && d.actorId == request.auth.uid
+      && d.actorName == 'Administrator'
+      && d.postId is string
+      && d.postId.size() > 0
+      && d.postId.size() <= 128
+      && d.preview is string
+      && d.preview.size() >= 1
+      && d.preview.size() <= 300
+      && d.preview.matches('(?s).*\\S.*')
+      && d.read == false
+      && d.createdAt == request.time
+      && exists(path)
+      && before.userId == recipientId
+      && before.get('type', '') != 'verification'
+      && (
+        (d.type == 'POST_REMOVED'
+        && !existsAfter(path))
+        ||
+        (d.type == 'PHOTO_REMOVED'
+        && existsAfter(path)
+        && before.photoCount is int
+        && before.photoCount >= 1
+        && before.photoCount <= 5
+        && getAfter(path).data.photoCount ==
+        before.photoCount - 1
+        && !existsAfter(
+          /databases/$(database)/documents/posts/$(d.postId)/photos/$(string(before.photoCount - 1))
+        ))
+      );
     }
 
     function validNotification(d, notificationId, actorUid) {
       let commentId = d.get('commentId', '');
+
       return d.keys().hasOnly([
-          'type', 'actorId', 'actorName', 'actorAvatarUrl', 'postId', 'commentId', 'preview', 'read', 'createdAt'
-        ])
-        && d.keys().hasAll(['type', 'actorId', 'actorName', 'postId', 'preview', 'read', 'createdAt'])
-        && d.type in [
-          'POST_LIKE', 'POST_DISLIKE', 'COMMENT_LIKE',
-          'COMMENT_DISLIKE', 'POST_COMMENT', 'COMMENT_REPLY'
-        ]
-        && d.actorId == actorUid
-        && d.actorName is string && d.actorName.size() <= 40
-        && d.postId is string && d.postId.size() > 0 && d.postId.size() <= 128
-        && d.preview is string && d.preview.size() <= 80
-        && d.read == false
-        && d.createdAt == request.time
-        && (!('actorAvatarUrl' in d) || d.actorAvatarUrl is string)
-        && commentId is string
-        && (
-          (d.type == 'POST_LIKE'
-            && validVoteNotificationId(notificationId, 'postlike_' + d.postId + '_' + actorUid))
-          || (d.type == 'POST_DISLIKE'
-            && validVoteNotificationId(notificationId, 'postdislike_' + d.postId + '_' + actorUid))
-          || (d.type == 'COMMENT_LIKE' && commentId.size() > 0
-            && validVoteNotificationId(notificationId, 'commentlike_' + commentId + '_' + actorUid))
-          || (d.type == 'COMMENT_DISLIKE' && commentId.size() > 0
-            && validVoteNotificationId(notificationId, 'commentdislike_' + commentId + '_' + actorUid))
-          || (d.type == 'POST_COMMENT' && commentId.size() > 0
-            && notificationId == 'comment_' + commentId)
-          || (d.type == 'COMMENT_REPLY' && commentId.size() > 0
-            && notificationId == 'reply_' + commentId)
-        );
+        'type', 'actorId', 'actorName', 'actorAvatarUrl',
+        'postId', 'commentId', 'preview', 'read', 'createdAt'
+      ])
+      && d.keys().hasAll([
+        'type', 'actorId', 'actorName', 'postId',
+        'preview', 'read', 'createdAt'
+      ])
+      && d.type in [
+        'POST_LIKE', 'POST_DISLIKE', 'COMMENT_LIKE',
+        'COMMENT_DISLIKE', 'POST_COMMENT', 'COMMENT_REPLY'
+      ]
+      && d.actorId == actorUid
+      && d.actorName is string && d.actorName.size() <= 40
+      && d.postId is string && d.postId.size() > 0 && d.postId.size() <= 128
+      && d.preview is string && d.preview.size() <= 80
+      && d.read == false
+      && d.createdAt == request.time
+      && (!('actorAvatarUrl' in d) || d.actorAvatarUrl is string)
+      && commentId is string
+      && (
+        (d.type == 'POST_LIKE'
+        && validVoteNotificationId(notificationId, 'postlike_' + d.postId + '_' + actorUid))
+        || (d.type == 'POST_DISLIKE'
+        && validVoteNotificationId(notificationId, 'postdislike_' + d.postId + '_' + actorUid))
+        || (d.type == 'COMMENT_LIKE' && commentId.size() > 0
+        && validVoteNotificationId(notificationId, 'commentlike_' + commentId + '_' + actorUid))
+        || (d.type == 'COMMENT_DISLIKE' && commentId.size() > 0
+        && validVoteNotificationId(notificationId, 'commentdislike_' + commentId + '_' + actorUid))
+        || (d.type == 'POST_COMMENT' && commentId.size() > 0
+        && notificationId == 'comment_' + commentId)
+        || (d.type == 'COMMENT_REPLY' && commentId.size() > 0
+        && notificationId == 'reply_' + commentId)
+      );
+    }
+
+
+    function validFollowNotification(d, notificationId, actorUid, recipientUid) {
+      let followPath = /databases/$(database)/documents/follows/$(recipientUid + '_' + actorUid);
+      let publicFollowPath = /databases/$(database)/documents/follows/$(actorUid + '_' + recipientUid);
+      let requestPath = /databases/$(database)/documents/followRequests/$(actorUid + '_' + recipientUid);
+
+      return d.keys().hasOnly([
+        'type', 'actorId', 'actorName', 'actorAvatarUrl',
+        'postId', 'commentId', 'preview', 'read', 'createdAt'
+      ])
+      && d.keys().hasAll([
+        'type', 'actorId', 'actorName',
+        'postId', 'preview', 'read', 'createdAt'
+      ])
+      && d.actorId == actorUid
+      && actorUid != recipientUid
+      && d.actorName is string
+      && d.actorName.size() <= 40
+      && d.postId == ''
+      && d.preview == ''
+      && d.read == false
+      && d.createdAt == request.time
+      && (!('actorAvatarUrl' in d) || d.actorAvatarUrl is string)
+      && (!('commentId' in d) || d.commentId == null)
+      && (
+        (
+          d.type == 'FOLLOW'
+          && notificationId == 'follow_' + actorUid
+          && exists(publicFollowPath)
+          && get(/databases/$(database)/documents/users/$(recipientUid))
+            .data.get('isPrivate', false) == false
+        )
+        ||
+        (
+          d.type == 'FOLLOW_REQUEST'
+          && exists(requestPath)
+          && get(requestPath).data.followerId == actorUid
+          && get(requestPath).data.followingId == recipientUid
+          && notificationId == 'followrequest_' + actorUid
+          + '_event_' + get(requestPath).data.eventId
+        )
+        ||
+        (
+          d.type == 'FOLLOW_REQUEST_ACCEPTED'
+          && notificationId.matches('followaccepted_' + actorUid + '_event_.+')
+          && exists(followPath)
+        )
+      );
     }
 
     // Accounts
 
     function validProfile(d) {
       return d.keys().hasOnly([
-          'username',
-          'usernameLower',
-          'createdAt'
-        ])
-        && d.username is string
-        && d.username.size() >= 3
-        && d.username.size() <= 20
-        && d.username.matches('[A-Za-z0-9_.]+')
-        && d.usernameLower == d.username.lower()
-        && d.createdAt == request.time;
+        'username',
+        'usernameLower',
+        'createdAt'
+      ])
+      && d.username is string
+      && d.username.size() >= 3
+      && d.username.size() <= 20
+      && d.username.matches('[A-Za-z0-9_.]+')
+      && d.usernameLower == d.username.lower()
+      && d.createdAt == request.time;
     }
 
     match /users/{userId} {
       // Anyone signed in can look up one profile, but not list them all.
       // Only administrators can list all users.
-      allow get: if signedIn();
+      allow get: if signedIn()
+      || (request.auth != null && request.auth.uid == userId);
       allow list: if isAdmin();
 
       allow create: if isUser(userId)
-        && validProfile(request.resource.data);
+      && validProfile(request.resource.data);
 
+      // Account owner can edit bio, journal privacy, and account privacy.
       allow update: if isUser(userId)
-        && request.resource.data.diff(resource.data)
-            .affectedKeys().hasOnly(["bio", "journalPrivate"])
-        && (!("bio" in request.resource.data.diff(resource.data).affectedKeys())
-            || (request.resource.data.bio is string
-                && request.resource.data.bio.size() <= 160))
-        && (!("journalPrivate" in request.resource.data.diff(resource.data).affectedKeys())
-            || (request.resource.data.journalPrivate is bool
-        && (request.resource.data.journalPrivate == true
-            || isAccountActive(userId))));
+      && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(["bio", "journalPrivate", "isPrivate"])
+      && (!("bio" in request.resource.data.diff(resource.data).affectedKeys())
+      || (request.resource.data.bio is string
+      && request.resource.data.bio.size() <= 160))
+      && (!("journalPrivate" in request.resource.data.diff(resource.data).affectedKeys())
+      || (request.resource.data.journalPrivate is bool
+      && (request.resource.data.journalPrivate == true
+      || isAccountActive(userId))))
+      && (!("isPrivate" in request.resource.data.diff(resource.data).affectedKeys())
+      || request.resource.data.isPrivate is bool);
 
       // Administrators can suspend general user accounts.
       allow update: if isAdmin()
-        && validAccountSuspension(userId);
+      && (validAccountSuspension(userId)
+      || validAccountLiftSuspension(userId)
+      || validAccountBan(userId)
+      || validAccountUnban(userId));
       allow delete: if false;
 
       // Profile Avatars
@@ -118,30 +236,30 @@ service cloud.firestore {
 
         // Signed-in user can view an avatar
         allow get: if signedIn()
-            && avatarId == 'current';
+        && avatarId == 'current';
 
         // Only the account owner can upload or replace their avatar
         allow create, update: if isUser(userId)
-            && avatarId == 'current'
-            && request.resource.data.keys().hasAll([
-                'data',
-                'width',
-                'height'
-            ])
-            && request.resource.data.keys().hasOnly([
-                'data',
-                'width',
-                'height'
-            ])
-            && request.resource.data.data is bytes
-            && request.resource.data.data.size() > 0
-            && request.resource.data.data.size() <= 100000
-            && request.resource.data.width is int
-            && request.resource.data.width > 0
-            && request.resource.data.width <= 2048
-            && request.resource.data.height is int
-            && request.resource.data.height > 0
-            && request.resource.data.height <= 2048;
+        && avatarId == 'current'
+        && request.resource.data.keys().hasAll([
+          'data',
+          'width',
+          'height'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'data',
+          'width',
+          'height'
+        ])
+        && request.resource.data.data is bytes
+        && request.resource.data.data.size() > 0
+        && request.resource.data.data.size() <= 100000
+        && request.resource.data.width is int
+        && request.resource.data.width > 0
+        && request.resource.data.width <= 2048
+        && request.resource.data.height is int
+        && request.resource.data.height > 0
+        && request.resource.data.height <= 2048;
 
         allow delete: if false;
       }
@@ -149,88 +267,89 @@ service cloud.firestore {
       // Species journal: restrict visitor access during suspension.
       function journalVisibleTo() {
         return isUser(userId)
-          || isAdmin()
-          || (signedIn()
-              && isAccountActive(userId)
-              && usersDoc(userId).get('journalPrivate', false) != true);
+        || isAdmin()
+        || (signedIn()
+        && isAccountActive(userId)
+        && usersDoc(userId).get('journalPrivate', false) != true);
       }
 
       function validCardId(d, cardId) {
         return (d.taxonId is int && cardId == string(d.taxonId))
-          || (d.taxonId == null && d.category is string && cardId == 'unknown_' + d.category.lower());
+        || (d.taxonId == null && d.category is string && cardId == 'unknown_' + d.category.lower());
       }
 
       match /journalCards/{cardId} {
         allow get, list: if journalVisibleTo();
 
         allow create: if isUser(userId)
-          && validCardId(request.resource.data, cardId)
-          && request.resource.data.keys().hasOnly([
-            'taxonId', 'commonName', 'scientificName', 'category', 'description', 'descriptionSource',
-            'referencePhotoUrl', 'referencePhotoAttribution', 'observationCount', 'firstObservedAt',
-            'lastObservedAt', 'pinned', 'verified', 'verificationStatus', 'cardPhotoCount',
-            'cardPhotoNext', 'createdAt', 'updatedAt'
-          ])
-          && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
-          && request.resource.data.commonName is string && request.resource.data.commonName.size() <= 100
-          && request.resource.data.scientificName is string && request.resource.data.scientificName.size() <= 120
-          && request.resource.data.description is string && request.resource.data.description.size() <= 3000
-          && request.resource.data.observationCount == 1
-          && request.resource.data.pinned == false
-          && request.resource.data.verified == false
-          && request.resource.data.verificationStatus == 'none'
-          && request.resource.data.cardPhotoCount is int
-          && request.resource.data.cardPhotoCount >= 0 && request.resource.data.cardPhotoCount <= 5;
+        && validCardId(request.resource.data, cardId)
+        && request.resource.data.keys().hasOnly([
+          'taxonId', 'commonName', 'scientificName', 'category', 'description', 'descriptionSource',
+          'referencePhotoUrl', 'referencePhotoAttribution', 'observationCount', 'firstObservedAt',
+          'lastObservedAt', 'pinned', 'verified', 'verificationStatus', 'cardPhotoCount',
+          'cardPhotoNext', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
+        && request.resource.data.commonName is string && request.resource.data.commonName.size() <= 100
+        && request.resource.data.scientificName is string && request.resource.data.scientificName.size() <= 120
+        && request.resource.data.description is string && request.resource.data.description.size() <= 3000
+        && request.resource.data.observationCount == 1
+        && request.resource.data.pinned == false
+        && request.resource.data.verified == false
+        && request.resource.data.verificationStatus == 'none'
+        && request.resource.data.cardPhotoCount is int
+        && request.resource.data.cardPhotoCount >= 0 && request.resource.data.cardPhotoCount <= 5;
 
         allow update: if isUser(userId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'observationCount', 'firstObservedAt', 'lastObservedAt', 'pinned',
-            'cardPhotoCount', 'cardPhotoNext', 'updatedAt'
-          ])
-          && request.resource.data.observationCount is int && request.resource.data.observationCount >= 1
-          && request.resource.data.cardPhotoCount is int
-          && request.resource.data.cardPhotoCount >= 0 && request.resource.data.cardPhotoCount <= 5;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'observationCount', 'firstObservedAt', 'lastObservedAt', 'pinned',
+          'cardPhotoCount', 'cardPhotoNext', 'updatedAt'
+        ])
+        && request.resource.data.observationCount is int && request.resource.data.observationCount >= 1
+        && request.resource.data.cardPhotoCount is int
+        && request.resource.data.cardPhotoCount >= 0 && request.resource.data.cardPhotoCount <= 5;
 
         allow update: if isUser(userId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'verificationStatus', 'verificationPollId', 'updatedAt'
-          ])
-          && resource.data.taxonId != null
-          && resource.data.verified == false
-          && request.resource.data.verificationStatus == 'polling'
-          && resource.data.verificationStatus in ['none', 'failed', 'inconclusive']
-          && (resource.data.verificationStatus == 'none'
-              || resource.data.get('verificationClosedAt', null) == null
-              || request.time >= resource.data.verificationClosedAt + duration.value(7, 'd'))
-          && request.resource.data.verificationPollId is string
-          && existsAfter(pollDoc(request.resource.data.verificationPollId))
-          && getAfter(pollDoc(request.resource.data.verificationPollId)).data.ownerId == userId
-          && getAfter(pollDoc(request.resource.data.verificationPollId)).data.cardId == cardId
-          && getAfter(pollDoc(request.resource.data.verificationPollId)).data.status == 'open';
+        && isAccountActive(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'verificationStatus', 'verificationPollId', 'updatedAt'
+        ])
+        && resource.data.taxonId != null
+        && resource.data.verified == false
+        && request.resource.data.verificationStatus == 'polling'
+        && resource.data.verificationStatus in ['none', 'failed', 'inconclusive']
+        && (resource.data.verificationStatus == 'none'
+        || resource.data.get('verificationClosedAt', null) == null
+        || request.time >= resource.data.verificationClosedAt + duration.value(7, 'd'))
+        && request.resource.data.verificationPollId is string
+        && existsAfter(pollDoc(request.resource.data.verificationPollId))
+        && getAfter(pollDoc(request.resource.data.verificationPollId)).data.ownerId == userId
+        && getAfter(pollDoc(request.resource.data.verificationPollId)).data.cardId == cardId
+        && getAfter(pollDoc(request.resource.data.verificationPollId)).data.status == 'open';
 
         allow update: if (isUser(userId) || isAdmin())
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'verified', 'verificationStatus', 'verificationClosedAt', 'updatedAt'
-          ])
-          && resource.data.verificationStatus == 'polling'
-          && get(pollDoc(resource.data.verificationPollId)).data.status == 'open'
-          && getAfter(pollDoc(resource.data.verificationPollId)).data.status in ['passed', 'failed', 'inconclusive']
-          && getAfter(pollDoc(resource.data.verificationPollId)).data.cardId == cardId
-          && getAfter(pollDoc(resource.data.verificationPollId)).data.ownerId == userId
-          && request.resource.data.verificationStatus ==
-               (getAfter(pollDoc(resource.data.verificationPollId)).data.status == 'passed'
-                 ? 'verified'
-                 : getAfter(pollDoc(resource.data.verificationPollId)).data.status)
-          && request.resource.data.verified ==
-               (getAfter(pollDoc(resource.data.verificationPollId)).data.status == 'passed')
-          && request.resource.data.verificationClosedAt == request.time;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'verified', 'verificationStatus', 'verificationClosedAt', 'updatedAt'
+        ])
+        && resource.data.verificationStatus == 'polling'
+        && get(pollDoc(resource.data.verificationPollId)).data.status == 'open'
+        && getAfter(pollDoc(resource.data.verificationPollId)).data.status in ['passed', 'failed', 'inconclusive']
+        && getAfter(pollDoc(resource.data.verificationPollId)).data.cardId == cardId
+        && getAfter(pollDoc(resource.data.verificationPollId)).data.ownerId == userId
+        && request.resource.data.verificationStatus ==
+        (getAfter(pollDoc(resource.data.verificationPollId)).data.status == 'passed'
+        ? 'verified'
+        : getAfter(pollDoc(resource.data.verificationPollId)).data.status)
+        && request.resource.data.verified ==
+        (getAfter(pollDoc(resource.data.verificationPollId)).data.status == 'passed')
+        && request.resource.data.verificationClosedAt == request.time;
 
         allow update: if isAdmin()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'verified', 'verificationStatus', 'verificationClosedAt', 'updatedAt'
-          ])
-          && request.resource.data.verified == false
-          && request.resource.data.verificationStatus == 'none';
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'verified', 'verificationStatus', 'verificationClosedAt', 'updatedAt'
+        ])
+        && request.resource.data.verified == false
+        && request.resource.data.verificationStatus == 'none';
 
         allow delete: if isUser(userId);
 
@@ -238,13 +357,13 @@ service cloud.firestore {
           allow get, list: if journalVisibleTo();
 
           allow create, update: if isUser(userId)
-            && isAccountActive(userId)
-            && slot in ['0', '1', '2', '3', '4']
-            && request.resource.data.keys().hasOnly(['data', 'width', 'height', 'addedAt', 'observationId'])
-            && request.resource.data.data is bytes
-            && request.resource.data.data.size() <= 100000
-            && request.resource.data.width is int
-            && request.resource.data.height is int;
+          && isAccountActive(userId)
+          && slot in ['0', '1', '2', '3', '4']
+          && request.resource.data.keys().hasOnly(['data', 'width', 'height', 'addedAt', 'observationId'])
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 100000
+          && request.resource.data.width is int
+          && request.resource.data.height is int;
 
           allow delete: if isUser(userId);
         }
@@ -253,10 +372,10 @@ service cloud.firestore {
           allow read, delete: if isUser(userId);
 
           allow create, update: if isUser(userId)
-            && request.resource.data.keys().hasOnly(['text', 'createdAt', 'updatedAt'])
-            && request.resource.data.text is string
-            && request.resource.data.text.size() >= 1
-            && request.resource.data.text.size() <= 500;
+          && request.resource.data.keys().hasOnly(['text', 'createdAt', 'updatedAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 500;
         }
       }
 
@@ -265,30 +384,30 @@ service cloud.firestore {
         allow read, delete: if isUser(userId);
 
         allow create: if isUser(userId)
-          && request.resource.data.keys().hasOnly([
-            'cardId', 'observedAt', 'visibility', 'photoCount', 'latitude', 'longitude', 'hasPin', 'createdAt'
-          ])
-          && request.resource.data.visibility in ['PUBLIC', 'PRIVATE']
-          && (request.resource.data.visibility == 'PRIVATE'
-              || isAccountActive(userId))
-          && request.resource.data.photoCount is int
-          && request.resource.data.photoCount >= 1 && request.resource.data.photoCount <= 3
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/journalCards/$(request.resource.data.cardId));
+        && request.resource.data.keys().hasOnly([
+          'cardId', 'observedAt', 'visibility', 'photoCount', 'latitude', 'longitude', 'hasPin', 'createdAt'
+        ])
+        && request.resource.data.visibility in ['PUBLIC', 'PRIVATE']
+        && (request.resource.data.visibility == 'PRIVATE'
+        || isAccountActive(userId))
+        && request.resource.data.photoCount is int
+        && request.resource.data.photoCount >= 1 && request.resource.data.photoCount <= 3
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/journalCards/$(request.resource.data.cardId));
 
         allow update: if isUser(userId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cardId'])
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/journalCards/$(request.resource.data.cardId));
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cardId'])
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/journalCards/$(request.resource.data.cardId));
 
         match /photos/{position} {
           allow read, delete: if isUser(userId);
 
           allow create, update: if isUser(userId)
-            && position in ['0', '1', '2']
-            && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
-            && request.resource.data.data is bytes
-            && request.resource.data.data.size() <= 100000
-            && request.resource.data.width is int
-            && request.resource.data.height is int;
+          && position in ['0', '1', '2']
+          && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 100000
+          && request.resource.data.width is int
+          && request.resource.data.height is int;
         }
       }
 
@@ -298,21 +417,39 @@ service cloud.firestore {
 
         // The sender can check one notification they authored during a transaction.
         allow get: if isUser(userId)
-          || (
-            signedIn()
-            && (resource == null || resource.data.actorId == request.auth.uid)
-          );
+        || (
+          signedIn()
+          && (resource == null || resource.data.actorId == request.auth.uid)
+        );
 
         allow create: if signedIn()
-          && validNotification(request.resource.data, notificationId, request.auth.uid);
+        && isAccountActive(request.auth.uid)
+        && (
+          validNotification(
+            request.resource.data,
+            notificationId,
+            request.auth.uid
+          )
+          || validFollowNotification(
+            request.resource.data,
+            notificationId,
+            request.auth.uid,
+            userId
+          )
+        );
+
+        allow create: if isAdmin()
+        && validModerationNotification(
+          request.resource.data, userId
+        );
 
         // After creation, only the recipient can change the read flag.
         allow update: if isUser(userId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
-          && request.resource.data.read is bool;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read is bool;
 
         allow delete: if isUser(userId)
-          || (signedIn() && (resource == null || resource.data.actorId == request.auth.uid));
+        || (signedIn() && (resource == null || resource.data.actorId == request.auth.uid));
       }
 
       // A permanent receipt for each notification event sent or retracted by this user.
@@ -320,17 +457,17 @@ service cloud.firestore {
         allow read: if isUser(userId);
 
         allow create: if isUser(userId)
-          && request.resource.data.keys().hasAll([
-            'recipientId', 'notificationId', 'createdAt'
-          ])
-          && request.resource.data.keys().hasOnly([
-            'recipientId', 'notificationId', 'createdAt'
-          ])
-          && request.resource.data.recipientId is string
-          && request.resource.data.recipientId.size() > 0
-          && request.resource.data.notificationId is string
-          && request.resource.data.notificationId.size() > 0
-          && request.resource.data.createdAt == request.time;
+        && request.resource.data.keys().hasAll([
+          'recipientId', 'notificationId', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'recipientId', 'notificationId', 'createdAt'
+        ])
+        && request.resource.data.recipientId is string
+        && request.resource.data.recipientId.size() > 0
+        && request.resource.data.notificationId is string
+        && request.resource.data.notificationId.size() > 0
+        && request.resource.data.createdAt == request.time;
 
         allow update, delete: if false;
       }
@@ -339,76 +476,155 @@ service cloud.firestore {
     // Feed
 
     match /posts/{postId} {
-      allow read: if signedIn();
+
+      // A post is visible if it is public, belongs to the viewer,
+      // or belongs to an account the viewer is approved to follow.
+      function canReadPost(d) {
+        return signedIn()
+        && (
+          d.get('isPublic', false) == true
+          || d.userId == request.auth.uid
+          || exists(
+            /databases/$(database)/documents/follows/$(request.auth.uid + '_' + d.userId)
+          )
+        );
+      }
+
+      allow get, list: if canReadPost(resource.data);
 
       allow create: if signedIn()
-        && request.resource.data.userId == request.auth.uid
-        && (request.resource.data.get('type', '') != 'verification'
-            || (request.resource.data.get('pollId', '') == postId
-                && existsAfter(/databases/$(database)/documents/polls/$(postId))
-                && getAfter(/databases/$(database)/documents/polls/$(postId)).data.ownerId == request.auth.uid));
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.userId == request.auth.uid
+      && request.resource.data.isPublic is bool
+      && request.resource.data.isPublic ==
+      !usersDoc(request.auth.uid).get('isPrivate', false)
+      && (request.resource.data.get('type', '') != 'verification'
+      || (request.resource.data.get('pollId', '') == postId
+      && existsAfter(/databases/$(database)/documents/polls/$(postId))
+      && getAfter(/databases/$(database)/documents/polls/$(postId)).data.ownerId == request.auth.uid));
+
+      // Allow an author to synchronize existing post visibility with their
+      // account's privacy setting (including a new profile value in a batch).
+      allow update: if signedIn()
+      && resource.data.userId == request.auth.uid
+      && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['isPublic'])
+      && request.resource.data.isPublic is bool
+      && getAfter(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data.get('isPrivate', false) == !request.resource.data.isPublic;
 
       // Voting and commenting change these counters.
       allow update: if signedIn()
-        && request.resource.data.diff(resource.data)
-          .affectedKeys()
-          .hasOnly([
-            'upCount',
-            'downCount',
-            'commentCount'
-          ])
-        && counterStepOk(request.resource.data, resource.data, 'upCount')
-        && counterStepOk(request.resource.data, resource.data, 'downCount')
-        && counterStepOk(request.resource.data, resource.data, 'commentCount');
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.diff(resource.data)
+        .affectedKeys()
+        .hasOnly([
+        'upCount',
+        'downCount',
+        'commentCount'
+      ])
+      && counterStepOk(request.resource.data, resource.data, 'upCount')
+      && counterStepOk(request.resource.data, resource.data, 'downCount')
+      && counterStepOk(request.resource.data, resource.data, 'commentCount');
 
-      allow delete: if signedIn()
-        && resource.data.userId == request.auth.uid;
+      // Administrator photo removal.
+      allow update: if isAdmin()
+      && resource.data.get('type', '') != 'verification'
+      && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['photoCount'])
+      && resource.data.photoCount is int
+      && resource.data.photoCount >= 1
+      && resource.data.photoCount <= 5
+      && request.resource.data.photoCount is int
+      && request.resource.data.photoCount ==
+      resource.data.photoCount - 1
+      && !existsAfter(
+        /databases/$(database)/documents/posts/$(postId)/photos/$(string(resource.data.photoCount - 1))
+      );
+
+      allow delete: if (signedIn()
+      && resource.data.userId == request.auth.uid)
+      || adminPostRemoval(postId);
 
       match /photos/{position} {
-        allow read: if signedIn();
+        allow read: if canReadPost(
+          get(/databases/$(database)/documents/posts/$(postId)).data
+        );
 
         allow create: if signedIn()
-          && position in ['0', '1', '2', '3', '4']
-          && getAfter(
-            /databases/$(database)/documents/posts/$(postId)
-          ).data.userId == request.auth.uid
-          && request.resource.data.keys().hasOnly([
-            'data',
-            'width',
-            'height'
-          ])
-          && request.resource.data.data is bytes
-          && request.resource.data.data.size() <= 100000
-          && request.resource.data.width is int
-          && request.resource.data.height is int;
+        && isAccountActive(request.auth.uid)
+        && position in ['0', '1', '2', '3', '4']
+        && getAfter(
+          /databases/$(database)/documents/posts/$(postId)
+        ).data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'data',
+          'width',
+          'height'
+        ])
+        && request.resource.data.data is bytes
+        && request.resource.data.data.size() <= 100000
+        && request.resource.data.width is int
+        && request.resource.data.height is int;
 
-        allow update: if false;
+        function adminPhotoRemoval() {
+          let path = /databases/$(database)/documents/posts/$(postId);
+          let before = get(path).data;
+          let after = getAfter(path).data;
 
-        allow delete: if isPostAuthor(postId);
+          return isAdmin()
+          && before.get('type', '') != 'verification'
+          && before.photoCount is int
+          && before.photoCount >= 1
+          && before.photoCount <= 5
+          && after.photoCount == before.photoCount - 1;
+        }
+
+        allow update: if adminPhotoRemoval()
+        && position in ['0', '1', '2', '3']
+        && int(position) < getAfter(
+          /databases/$(database)/documents/posts/$(postId)
+        ).data.photoCount
+        && request.resource.data == get(
+          /databases/$(database)/documents/posts/$(postId)/photos/$(string(int(position) + 1))
+        ).data;
+
+        allow delete: if isPostAuthor(postId)
+        || adminPostRemoval(postId)
+        || (adminPhotoRemoval()
+        && position == string(getAfter(
+          /databases/$(database)/documents/posts/$(postId)
+        ).data.photoCount));
       }
 
       match /comments/{commentId} {
-        allow read: if signedIn();
+        allow read: if canReadPost(
+          get(/databases/$(database)/documents/posts/$(postId)).data
+        );
 
         allow create: if signedIn()
-          && request.resource.data.userId == request.auth.uid;
+        && isAccountActive(request.auth.uid)
+        && request.resource.data.userId == request.auth.uid;
 
         allow update: if signedIn()
-          && request.resource.data.diff(resource.data)
-            .affectedKeys()
-            .hasOnly([
-              'upCount',
-              'downCount'
-            ])
-          && counterStepOk(request.resource.data, resource.data, 'upCount')
-          && counterStepOk(request.resource.data, resource.data, 'downCount');
+        && isAccountActive(request.auth.uid)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+          'upCount',
+          'downCount'
+        ])
+        && counterStepOk(request.resource.data, resource.data, 'upCount')
+        && counterStepOk(request.resource.data, resource.data, 'downCount');
 
         // The commenter or the post's author.
-        allow delete: if signedIn()
-          && (
-            resource.data.userId == request.auth.uid
-            || isPostAuthor(postId)
-          );
+        allow delete: if (signedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || isPostAuthor(postId)
+        ))
+        || adminPostRemoval(postId);
       }
     }
 
@@ -418,16 +634,18 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create, update: if signedIn()
-        && request.resource.data.userId == request.auth.uid
-        && voteId.matches('.*_' + request.auth.uid)
-        && request.resource.data.value in ['UP', 'DOWN'];
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.userId == request.auth.uid
+      && voteId.matches('.*_' + request.auth.uid)
+      && request.resource.data.value in ['UP', 'DOWN'];
 
       // The voter or the post's author.
-      allow delete: if signedIn()
-        && (
-          voteId.matches('.*_' + request.auth.uid)
-          || isPostAuthor(resource.data.postId)
-        );
+      allow delete: if (signedIn()
+      && (
+        voteId.matches('.*_' + request.auth.uid)
+        || isPostAuthor(resource.data.postId)
+      ))
+      || adminPostRemoval(resource.data.postId);
     }
 
     // commentVotes/{commentId}_{userId}
@@ -436,28 +654,30 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create, update: if signedIn()
-        && request.resource.data.userId == request.auth.uid
-        && voteId.matches('.*_' + request.auth.uid)
-        && request.resource.data.value in ['UP', 'DOWN'];
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.userId == request.auth.uid
+      && voteId.matches('.*_' + request.auth.uid)
+      && request.resource.data.value in ['UP', 'DOWN'];
 
-      allow delete: if signedIn()
-        && (
-          voteId.matches('.*_' + request.auth.uid)
-          || isPostAuthor(resource.data.postId)
-        );
+      allow delete: if (signedIn()
+      && (
+        voteId.matches('.*_' + request.auth.uid)
+        || isPostAuthor(resource.data.postId)
+      ))
+      || adminPostRemoval(resource.data.postId);
     }
 
     // Blocked/hidden accounts
 
     match /userRelations/{relationId} {
       allow read: if signedIn()
-        && resource.data.ownerId == request.auth.uid;
+      && resource.data.ownerId == request.auth.uid;
 
       allow create, update: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid;
+      && request.resource.data.ownerId == request.auth.uid;
 
       allow delete: if signedIn()
-        && resource.data.ownerId == request.auth.uid;
+      && resource.data.ownerId == request.auth.uid;
     }
 
     // Trails
@@ -467,13 +687,16 @@ service cloud.firestore {
     }
 
     function isAccountActive(uid) {
-      let profile = usersDoc(uid);
+      return isActiveProfile(usersDoc(uid));
+    }
+
+    function isActiveProfile(profile) {
       return profile.get('accountStatus', 'active') == 'active'
-        || (
-          profile.get('accountStatus', 'active') == 'suspended'
-          && profile.get('suspendedUntil', null) is timestamp
-          && profile.suspendedUntil <= request.time
-        );
+      || (
+        profile.get('accountStatus', 'active') == 'suspended'
+        && profile.get('suspendedUntil', null) is timestamp
+        && profile.suspendedUntil <= request.time
+      );
     }
 
     function pollDoc(pollId) {
@@ -517,47 +740,57 @@ service cloud.firestore {
 
     function validTrailText(d) {
       return d.name is string && d.name.size() >= 1 && d.name.size() <= 60
-        && d.description is string && d.description.size() <= 1000
-        && d.location is string && d.location.size() <= 80;
+      && d.description is string && d.description.size() <= 1000
+      && d.location is string && d.location.size() <= 80;
     }
 
     function validTrailNumbers(d) {
       return d.lengthMeters is number && d.lengthMeters > 0
-        && d.difficulty is int && d.difficulty >= 1 && d.difficulty <= 5
-        && d.photoCount is int && d.photoCount >= 0 && d.photoCount <= 5;
+      && d.difficulty is int && d.difficulty >= 1 && d.difficulty <= 5
+      && d.photoCount is int && d.photoCount >= 0 && d.photoCount <= 5;
     }
 
     // Only a public, unverified trail can have a verification request pending,
     // and only a public trail can be verified.
     function validTrailState(d) {
       return d.visibility in ['public', 'friends', 'private']
-        && d.status in ['unverified', 'verified']
-        && d.verificationRequested is bool
-        && (d.status != 'verified' || d.visibility == 'public')
-        && (d.verificationRequested == false
-            || (d.visibility == 'public' && d.status == 'unverified'));
+      && d.status in ['unverified', 'verified']
+      && d.verificationRequested is bool
+      && (d.status != 'verified' || d.visibility == 'public')
+      && (d.verificationRequested == false
+      || (d.visibility == 'public' && d.status == 'unverified'));
     }
 
     match /trails/{trailId} {
       allow get, list: if canReadTrailData(resource.data);
 
       allow create: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.keys().hasOnly([
-          'ownerId', 'ownerName', 'name', 'description', 'location', 'lengthMeters',
-          'difficulty', 'visibility', 'status', 'verificationRequested', 'path',
-          'startLat', 'startLng', 'photoCount', 'galleryPhotos', 'ratingSum',
-          'ratingCount', 'createdAt', 'updatedAt'
-        ])
-        && validTrailText(request.resource.data)
-        && validTrailNumbers(request.resource.data)
-        && validTrailState(request.resource.data)
-        && request.resource.data.status == 'unverified'
-        && request.resource.data.galleryPhotos == []
-        && request.resource.data.ratingSum == 0
-        && request.resource.data.ratingCount == 0;
+      && (isAccountActive(request.auth.uid)
+      || request.resource.data.visibility == 'private')
+      && request.resource.data.ownerId == request.auth.uid
+      && request.resource.data.keys().hasOnly([
+        'ownerId', 'ownerName', 'name', 'description', 'location', 'lengthMeters',
+        'difficulty', 'visibility', 'status', 'verificationRequested', 'path',
+        'startLat', 'startLng', 'photoCount', 'galleryPhotos', 'ratingSum',
+        'ratingCount', 'createdAt', 'updatedAt'
+      ])
+      && validTrailText(request.resource.data)
+      && validTrailNumbers(request.resource.data)
+      && validTrailState(request.resource.data)
+      && request.resource.data.status == 'unverified'
+      && request.resource.data.galleryPhotos == []
+      && request.resource.data.ratingSum == 0
+      && request.resource.data.ratingCount == 0;
 
-      allow update: if signedIn() && canReadTrailData(resource.data) && (
+      allow update: if signedIn()
+      && canReadTrailData(resource.data)
+      && (isAccountActive(request.auth.uid)
+      || (resource.data.ownerId == request.auth.uid
+      && request.resource.data.visibility == 'private'
+      && request.resource.data.verificationRequested == false
+      && !request.resource.data.diff(resource.data)
+        .affectedKeys().hasAny(['ratingSum', 'ratingCount'])))
+      && (
         // Reviews only touch the two rating counters.
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['ratingSum', 'ratingCount'])
@@ -575,18 +808,18 @@ service cloud.firestore {
             || (
               // A non-admin can never verify. Verification is lost on any content change.
               (request.resource.data.status != 'verified'
-                || (resource.data.status == 'verified'
-                    && !request.resource.data.diff(resource.data).affectedKeys()
-                        .hasAny(['name', 'description', 'location', 'lengthMeters',
-                                 'difficulty', 'visibility', 'path', 'startLat',
-                                 'startLng', 'photoCount'])))
+              || (resource.data.status == 'verified'
+              && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['name', 'description', 'location', 'lengthMeters',
+                'difficulty', 'visibility', 'path', 'startLat',
+                'startLng', 'photoCount'])))
             )
           )
         )
       );
 
       allow delete: if signedIn()
-        && (resource.data.ownerId == request.auth.uid || isAdmin());
+      && (resource.data.ownerId == request.auth.uid || isAdmin());
 
       // The owner's pictures: photos/0 to photos/4.
       match /photos/{position} {
@@ -594,12 +827,14 @@ service cloud.firestore {
 
         // update replaces a picture when the author edits the trail's pictures.
         allow create, update: if canManageTrailAfter(trailId)
-          && position in ['0', '1', '2', '3', '4']
-          && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
-          && request.resource.data.data is bytes
-          && request.resource.data.data.size() <= 100000
-          && request.resource.data.width is int
-          && request.resource.data.height is int;
+        && (isAccountActive(request.auth.uid)
+        || trailDataAfter(trailId).visibility == 'private')
+        && position in ['0', '1', '2', '3', '4']
+        && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+        && request.resource.data.data is bytes
+        && request.resource.data.data.size() <= 100000
+        && request.resource.data.width is int
+        && request.resource.data.height is int;
 
         allow delete: if canManageTrail(trailId);
       }
@@ -609,65 +844,68 @@ service cloud.firestore {
       match /reviews/{reviewId} {
         function validReviewText(d) {
           return d.caption is string
-            && d.caption.size() <= 500
-            && d.rating is int
-            && d.rating >= 1
-            && d.rating <= 5
-            && d.photoCount is int
-            && d.photoCount >= 0
-            && d.photoCount <= 3;
+          && d.caption.size() <= 500
+          && d.rating is int
+          && d.rating >= 1
+          && d.rating <= 5
+          && d.photoCount is int
+          && d.photoCount >= 0
+          && d.photoCount <= 3;
         }
 
         allow read: if canReadTrailData(trailData(trailId));
 
         allow create: if signedIn()
-          && reviewId == request.auth.uid
-          && canReadTrailData(trailData(trailId))
-          && request.resource.data.keys().hasAll(
-            ['userId', 'userName', 'caption', 'rating', 'photoCount', 'heartCount', 'createdAt', 'updatedAt'])
-          && request.resource.data.keys().hasOnly(
-            ['userId', 'userName', 'caption', 'rating', 'photoCount', 'heartCount', 'createdAt', 'updatedAt'])
-          && request.resource.data.userId == request.auth.uid
-          && request.resource.data.userName is string
-          && validReviewText(request.resource.data)
-          && request.resource.data.heartCount == 0
-          && request.resource.data.createdAt is timestamp
-          && request.resource.data.updatedAt is timestamp;
+        && isAccountActive(request.auth.uid)
+        && reviewId == request.auth.uid
+        && canReadTrailData(trailData(trailId))
+        && request.resource.data.keys().hasAll(
+          ['userId', 'userName', 'caption', 'rating', 'photoCount', 'heartCount', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(
+          ['userId', 'userName', 'caption', 'rating', 'photoCount', 'heartCount', 'createdAt', 'updatedAt'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userName is string
+        && validReviewText(request.resource.data)
+        && request.resource.data.heartCount == 0
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
 
         allow update: if signedIn()
-          && canReadTrailData(trailData(trailId))
-          && (
-            // A heart only moves the heart counter.
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['heartCount'])
-            ||
-            // The reviewer edits their own review.
-            (
-              reviewId == request.auth.uid
-              && request.resource.data.diff(resource.data).affectedKeys()
-                .hasOnly(['caption', 'rating', 'photoCount', 'updatedAt'])
-              && validReviewText(request.resource.data)
-            )
-          );
+        && isAccountActive(request.auth.uid)
+        && canReadTrailData(trailData(trailId))
+        && (
+          // A heart only moves the heart counter.
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['heartCount'])
+          ||
+          // The reviewer edits their own review.
+          (
+            reviewId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['caption', 'rating', 'photoCount', 'updatedAt'])
+            && validReviewText(request.resource.data)
+          )
+        );
 
         // The reviewer, the trail's owner and admins.
         allow delete: if signedIn()
-          && (reviewId == request.auth.uid || canManageTrail(trailId));
+        && (reviewId == request.auth.uid || canManageTrail(trailId));
 
         match /photos/{position} {
           allow read: if canReadTrailData(trailData(trailId));
 
           // update replaces a picture when the reviewer edits their pictures.
           allow create, update: if signedIn()
-            && reviewId == request.auth.uid
-            && position in ['0', '1', '2']
-            && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
-            && request.resource.data.data is bytes
-            && request.resource.data.data.size() <= 100000
-            && request.resource.data.width is int
-            && request.resource.data.height is int;
+          && isAccountActive(request.auth.uid)
+          && reviewId == request.auth.uid
+          && position in ['0', '1', '2']
+          && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 100000
+          && request.resource.data.width is int
+          && request.resource.data.height is int;
 
           allow delete: if signedIn()
-            && (reviewId == request.auth.uid || canManageTrail(trailId));
+          && (reviewId == request.auth.uid || canManageTrail(trailId));
         }
       }
 
@@ -676,21 +914,22 @@ service cloud.firestore {
         allow read: if canReadTrailData(trailData(trailId));
 
         allow create: if signedIn()
-          && canReadTrailData(trailData(trailId))
-          && request.resource.data.keys().hasOnly(['reviewId', 'userId'])
-          && request.resource.data.userId == request.auth.uid
-          && request.resource.data.reviewId is string
-          && heartId == request.resource.data.reviewId + '_' + request.auth.uid;
+        && isAccountActive(request.auth.uid)
+        && canReadTrailData(trailData(trailId))
+        && request.resource.data.keys().hasOnly(['reviewId', 'userId'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.reviewId is string
+        && heartId == request.resource.data.reviewId + '_' + request.auth.uid;
 
         allow update: if false;
 
         // The one who hearted, the review's author (clearing a deleted review), the trail's owner and admins.
         allow delete: if signedIn()
-          && (
-            heartId.matches('.*_' + request.auth.uid)
-            || heartId.matches(request.auth.uid + '_.*')
-            || canManageTrail(trailId)
-          );
+        && (
+          heartId.matches('.*_' + request.auth.uid)
+          || heartId.matches(request.auth.uid + '_.*')
+          || canManageTrail(trailId)
+        );
       }
     }
 
@@ -698,35 +937,97 @@ service cloud.firestore {
 
     function validSupportRequest(d, uid) {
       return d.keys().hasOnly([
-          'userId', 'type', 'currentUsername', 'requestedUsername', 'reason', 'status', 'createdAt'
-        ])
-        && d.keys().hasAll([
-          'userId', 'type', 'currentUsername', 'requestedUsername', 'reason', 'status', 'createdAt'
-        ])
-        && d.userId == uid
-        && d.type == 'usernameChange'
-        && d.status == 'pending'
-        && d.currentUsername == usersDoc(uid).username
-        && d.requestedUsername is string
-        && d.requestedUsername.size() >= 3
-        && d.requestedUsername.size() <= 20
-        && d.requestedUsername.matches('[A-Za-z0-9_.]+')
-        && d.requestedUsername.lower() != d.currentUsername.lower()
-        && d.reason is string
-        && d.reason.size() <= 300
-        && d.createdAt == request.time;
+        'userId', 'type', 'currentUsername', 'requestedUsername', 'reason', 'status', 'createdAt'
+      ])
+      && d.keys().hasAll([
+        'userId', 'type', 'currentUsername', 'requestedUsername', 'reason', 'status', 'createdAt'
+      ])
+      && d.userId == uid
+      && d.type == 'usernameChange'
+      && d.status == 'pending'
+      && d.currentUsername == usersDoc(uid).username
+      && d.requestedUsername is string
+      && d.requestedUsername.size() >= 3
+      && d.requestedUsername.size() <= 20
+      && d.requestedUsername.matches('[A-Za-z0-9_.]+')
+      && d.requestedUsername.lower() != d.currentUsername.lower()
+      && d.reason is string
+      && d.reason.size() <= 300
+      && d.createdAt == request.time;
+    }
+
+    function validBanAppeal(data, requestId) {
+      let user = usersDoc(request.auth.uid);
+      return user.get('accountStatus', 'active') == 'banned'
+      && data.keys().hasAll([
+        'userId', 'type', 'banActionId',
+        'reason', 'status', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'type', 'banActionId',
+        'reason', 'status', 'createdAt'
+      ])
+      && data.userId == request.auth.uid
+      && data.type == 'banAppeal'
+      && data.banActionId is string
+      && data.banActionId == user.get('lastStatusActionId', '')
+      && data.banActionId.size() > 0
+      && requestId == request.auth.uid + '_banAppeal_' + data.banActionId
+      && data.reason is string
+      && data.reason.size() >= 1
+      && data.reason.size() <= 500
+      && data.reason.matches('(?s).*\\S.*')
+      && data.status == 'pending'
+      && data.createdAt == request.time;
+    }
+
+    function validBanAppealResolution() {
+      let before = usersDoc(resource.data.userId);
+      let after = getAfter(
+        /databases/$(database)/documents/users/$(resource.data.userId)
+      ).data;
+
+      return resource.data.type == 'banAppeal'
+      && before.get('permission', 'user') == 'user'
+      && before.get('accountStatus', 'active') == 'banned'
+      && before.get('lastStatusActionId', '') == resource.data.banActionId
+      && request.resource.data.adminNote is string
+      && request.resource.data.adminNote.size() >= 1
+      && request.resource.data.adminNote.size() <= 300
+      && request.resource.data.adminNote.matches('(?s).*\\S.*')
+      && (
+        (
+          request.resource.data.status == 'approved'
+          && after.accountStatus == 'active'
+          && after.lastStatusActionId != resource.data.banActionId
+        )
+        ||
+        (
+          request.resource.data.status == 'rejected'
+          && after.accountStatus == 'banned'
+          && after.lastStatusActionId == resource.data.banActionId
+        )
+      );
     }
 
     match /supportRequests/{requestId} {
-      allow get: if signedIn()
-        && (requestId == request.auth.uid + '_usernameChange' || isAdmin());
+      allow get: if isAdmin()
+      || (signedIn()
+      && requestId == request.auth.uid + '_usernameChange')
+      || (request.auth != null
+      && usersDoc(request.auth.uid).get('accountStatus', 'active') == 'banned'
+      && requestId == request.auth.uid + '_banAppeal_'
+      + usersDoc(request.auth.uid).get('lastStatusActionId', ''));
 
       // Listing is for admins; a person reads their own request by its id.
       allow list: if isAdmin();
 
-      allow create: if signedIn()
-        && requestId == request.auth.uid + '_usernameChange'
-        && validSupportRequest(request.resource.data, request.auth.uid);
+      allow create: if
+      (signedIn()
+      && requestId == request.auth.uid + '_usernameChange'
+      && validSupportRequest(request.resource.data, request.auth.uid))
+      || (request.auth != null
+      && validBanAppeal(request.resource.data, requestId));
 
       allow update: if signedIn() && (
         // The owner asks again after a decision.
@@ -739,6 +1040,10 @@ service cloud.firestore {
         // An admin decides.
         (
           isAdmin()
+          && (
+            resource.data.type == 'usernameChange'
+            || validBanAppealResolution()
+          )
           && resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['status', 'resolvedBy', 'resolvedAt', 'adminNote'])
@@ -746,7 +1051,7 @@ service cloud.firestore {
           && request.resource.data.resolvedBy == request.auth.uid
           && request.resource.data.resolvedAt == request.time
           && (!('adminNote' in request.resource.data)
-              || (request.resource.data.adminNote is string && request.resource.data.adminNote.size() <= 300))
+          || (request.resource.data.adminNote is string && request.resource.data.adminNote.size() <= 300))
         )
       );
 
@@ -758,58 +1063,61 @@ service cloud.firestore {
       allow get, list: if signedIn();
 
       allow create: if signedIn()
-        && isAccountActive(request.auth.uid)
-        && request.resource.data.keys().hasOnly([
-          'ownerId', 'cardId', 'taxonId', 'commonName', 'scientificName', 'category', 'photoCount',
-          'startsAt', 'endsAt', 'yesCount', 'noCount', 'status'
-        ])
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.taxonId is int
-        && request.resource.data.cardId == string(request.resource.data.taxonId)
-        && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
-        && request.resource.data.commonName is string && request.resource.data.commonName.size() <= 100
-        && request.resource.data.scientificName is string && request.resource.data.scientificName.size() <= 120
-        && request.resource.data.photoCount is int
-        && request.resource.data.photoCount >= 1 && request.resource.data.photoCount <= 3
-        && request.resource.data.startsAt == request.time
-        && request.resource.data.endsAt >= request.time + duration.value(24, 'h') - duration.value(5, 'm')
-        && request.resource.data.endsAt <= request.time + duration.value(24, 'h') + duration.value(5, 'm')
-        && request.resource.data.yesCount == 0
-        && request.resource.data.noCount == 0
-        && request.resource.data.status == 'open'
-        && existsAfter(/databases/$(database)/documents/polls/$(pollId)/photos/$(string(request.resource.data.photoCount - 1)))
-        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalCards/$(request.resource.data.cardId)).data.verificationPollId == pollId
-        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalCards/$(request.resource.data.cardId)).data.verificationStatus == 'polling';
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.keys().hasOnly([
+        'ownerId', 'cardId', 'taxonId', 'commonName', 'scientificName', 'category', 'photoCount',
+        'startsAt', 'endsAt', 'yesCount', 'noCount', 'status'
+      ])
+      && request.resource.data.ownerId == request.auth.uid
+      && request.resource.data.taxonId is int
+      && request.resource.data.cardId == string(request.resource.data.taxonId)
+      && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
+      && request.resource.data.commonName is string && request.resource.data.commonName.size() <= 100
+      && request.resource.data.scientificName is string && request.resource.data.scientificName.size() <= 120
+      && request.resource.data.photoCount is int
+      && request.resource.data.photoCount >= 1 && request.resource.data.photoCount <= 3
+      && request.resource.data.startsAt == request.time
+      && request.resource.data.endsAt >= request.time + duration.value(24, 'h') - duration.value(5, 'm')
+      && request.resource.data.endsAt <= request.time + duration.value(24, 'h') + duration.value(5, 'm')
+      && request.resource.data.yesCount == 0
+      && request.resource.data.noCount == 0
+      && request.resource.data.status == 'open'
+      && existsAfter(/databases/$(database)/documents/polls/$(pollId)/photos/$(string(request.resource.data.photoCount - 1)))
+      && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalCards/$(request.resource.data.cardId)).data.verificationPollId == pollId
+      && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalCards/$(request.resource.data.cardId)).data.verificationStatus == 'polling';
 
       allow update: if signedIn()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['yesCount', 'noCount'])
-        && resource.data.status == 'open'
-        && request.time < resource.data.endsAt
-        && resource.data.ownerId != request.auth.uid
-        && !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
-        && existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
-        && ((request.resource.data.yesCount == resource.data.yesCount + 1
-             && request.resource.data.noCount == resource.data.noCount
-             && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.vote == 'YES')
-            || (request.resource.data.noCount == resource.data.noCount + 1
-                && request.resource.data.yesCount == resource.data.yesCount
-                && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.vote == 'NO'));
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['yesCount', 'noCount'])
+      && resource.data.status == 'open'
+      && request.time < resource.data.endsAt
+      && resource.data.ownerId != request.auth.uid
+      && !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+      && existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+      && ((request.resource.data.yesCount == resource.data.yesCount + 1
+      && request.resource.data.noCount == resource.data.noCount
+      && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.vote == 'YES')
+      || (request.resource.data.noCount == resource.data.noCount + 1
+      && request.resource.data.yesCount == resource.data.yesCount
+      && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.vote == 'NO'));
 
-      allow update: if (resource.data.ownerId == request.auth.uid || isAdmin())
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
-        && resource.data.status == 'open'
-        && request.time >= resource.data.endsAt
-        && request.resource.data.closedAt == request.time
-        && request.resource.data.status ==
-             (resource.data.yesCount + resource.data.noCount < 5
-               ? 'inconclusive'
-               : (resource.data.yesCount * 3 >= (resource.data.yesCount + resource.data.noCount) * 2 ? 'passed' : 'failed'));
+      allow update: if signedIn()
+      && (resource.data.ownerId == request.auth.uid || isAdmin())
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
+      && resource.data.status == 'open'
+      && request.time >= resource.data.endsAt
+      && request.resource.data.closedAt == request.time
+      && request.resource.data.status ==
+      (resource.data.yesCount + resource.data.noCount < 5
+      ? 'inconclusive'
+      : (resource.data.yesCount * 3 >= (resource.data.yesCount + resource.data.noCount) * 2 ? 'passed' : 'failed'));
 
-      allow update: if resource.data.ownerId == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
-        && resource.data.status == 'open'
-        && request.resource.data.status == 'cancelled'
-        && request.resource.data.closedAt == request.time;
+      allow update: if signedIn()
+      && resource.data.ownerId == request.auth.uid
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt'])
+      && resource.data.status == 'open'
+      && request.resource.data.status == 'cancelled'
+      && request.resource.data.closedAt == request.time;
 
       allow delete: if false;
 
@@ -817,18 +1125,19 @@ service cloud.firestore {
         allow get, list: if signedIn();
 
         allow create: if signedIn()
-          && n in ['0', '1', '2']
-          && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.ownerId == request.auth.uid
-          && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
-          && request.resource.data.data is bytes
-          && request.resource.data.data.size() <= 100000
-          && request.resource.data.width is int
-          && request.resource.data.height is int;
+        && isAccountActive(request.auth.uid)
+        && n in ['0', '1', '2']
+        && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.ownerId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['data', 'width', 'height'])
+        && request.resource.data.data is bytes
+        && request.resource.data.data.size() <= 100000
+        && request.resource.data.width is int
+        && request.resource.data.height is int;
 
         allow update: if false;
 
         allow delete: if signedIn()
-          && (get(/databases/$(database)/documents/polls/$(pollId)).data.ownerId == request.auth.uid || isAdmin());
+        && (get(/databases/$(database)/documents/polls/$(pollId)).data.ownerId == request.auth.uid || isAdmin());
       }
 
       match /votes/{voterId} {
@@ -836,17 +1145,18 @@ service cloud.firestore {
         allow list: if isAdmin();
 
         allow create: if signedIn()
-          && voterId == request.auth.uid
-          && request.resource.data.keys().hasOnly(['vote', 'votedAt'])
-          && request.resource.data.vote in ['YES', 'NO']
-          && request.resource.data.votedAt == request.time
-          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'open'
-          && request.time < get(/databases/$(database)/documents/polls/$(pollId)).data.endsAt
-          && get(/databases/$(database)/documents/polls/$(pollId)).data.ownerId != request.auth.uid
-          && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.yesCount
-               + getAfter(/databases/$(database)/documents/polls/$(pollId)).data.noCount
-             == get(/databases/$(database)/documents/polls/$(pollId)).data.yesCount
-               + get(/databases/$(database)/documents/polls/$(pollId)).data.noCount + 1;
+        && isAccountActive(request.auth.uid)
+        && voterId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['vote', 'votedAt'])
+        && request.resource.data.vote in ['YES', 'NO']
+        && request.resource.data.votedAt == request.time
+        && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'open'
+        && request.time < get(/databases/$(database)/documents/polls/$(pollId)).data.endsAt
+        && get(/databases/$(database)/documents/polls/$(pollId)).data.ownerId != request.auth.uid
+        && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.yesCount
+        + getAfter(/databases/$(database)/documents/polls/$(pollId)).data.noCount
+        == get(/databases/$(database)/documents/polls/$(pollId)).data.yesCount
+        + get(/databases/$(database)/documents/polls/$(pollId)).data.noCount + 1;
 
         allow update, delete: if false;
       }
@@ -855,57 +1165,57 @@ service cloud.firestore {
     // Map pins.
     match /pins/{pinId} {
       allow get, list: if signedIn()
-        && (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid);
+      && (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid);
 
       allow create: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.keys().hasOnly([
-          'ownerId', 'cardId', 'taxonId', 'commonName', 'category', 'latitude', 'longitude',
-          'visibility', 'createdAt', 'expiresAt', 'geohash'
-        ])
-        && request.resource.data.visibility in ['PUBLIC', 'PRIVATE']
-        && (request.resource.data.visibility == 'PRIVATE'
-            || isAccountActive(request.auth.uid))
-        && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
-        && request.resource.data.latitude is number
-        && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
-        && request.resource.data.longitude is number
-        && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180
-        && request.resource.data.geohash is string && request.resource.data.geohash.size() == 5
-        && request.resource.data.expiresAt > request.time
-        && request.resource.data.expiresAt <= request.time + duration.value(31, 'd')
-        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalObservations/$(pinId));
+      && request.resource.data.ownerId == request.auth.uid
+      && request.resource.data.keys().hasOnly([
+        'ownerId', 'cardId', 'taxonId', 'commonName', 'category', 'latitude', 'longitude',
+        'visibility', 'createdAt', 'expiresAt', 'geohash'
+      ])
+      && request.resource.data.visibility in ['PUBLIC', 'PRIVATE']
+      && (request.resource.data.visibility == 'PRIVATE'
+      || isAccountActive(request.auth.uid))
+      && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI']
+      && request.resource.data.latitude is number
+      && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
+      && request.resource.data.longitude is number
+      && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180
+      && request.resource.data.geohash is string && request.resource.data.geohash.size() == 5
+      && request.resource.data.expiresAt > request.time
+      && request.resource.data.expiresAt <= request.time + duration.value(31, 'd')
+      && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/journalObservations/$(pinId));
 
       allow update: if signedIn()
-        && resource.data.ownerId == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['cardId', 'taxonId', 'commonName', 'category'])
-        && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI'];
+      && resource.data.ownerId == request.auth.uid
+      && request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['cardId', 'taxonId', 'commonName', 'category'])
+      && request.resource.data.category in ['PLANT', 'ANIMAL', 'INSECT', 'FUNGI'];
 
       allow delete: if signedIn() && (resource == null || resource.data.ownerId == request.auth.uid);
 
       match /photo/{n} {
         allow get: if signedIn()
-          && n == '0'
-          && (get(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
-              || get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid);
+        && n == '0'
+        && (get(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
+        || get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid);
 
         allow create, update: if signedIn()
-          && isAccountActive(request.auth.uid)
-          && n == '0'
-          && getAfter(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid
-          && getAfter(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
-          && request.resource.data.keys().hasOnly(['data', 'width', 'height', 'expiresAt'])
-          && request.resource.data.data is bytes
-          && request.resource.data.data.size() <= 100000
-          && request.resource.data.width is int
-          && request.resource.data.height is int
-          && request.resource.data.expiresAt > request.time
-          && request.resource.data.expiresAt <= request.time + duration.value(31, 'd');
+        && isAccountActive(request.auth.uid)
+        && n == '0'
+        && getAfter(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
+        && request.resource.data.keys().hasOnly(['data', 'width', 'height', 'expiresAt'])
+        && request.resource.data.data is bytes
+        && request.resource.data.data.size() <= 100000
+        && request.resource.data.width is int
+        && request.resource.data.height is int
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(31, 'd');
 
         allow delete: if signedIn()
-          && (!exists(/databases/$(database)/documents/pins/$(pinId))
-              || get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid);
+        && (!exists(/databases/$(database)/documents/pins/$(pinId))
+        || get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid);
       }
     }
 
@@ -941,30 +1251,30 @@ service cloud.firestore {
       let data = request.resource.data;
       let claim = gamificationClaimPath(userId, data.lastObservationId);
       return data.keys().hasAll(['balance', 'lastObservationId', 'updatedAt'])
-          && data.keys().hasOnly(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
-          && data.balance is int && data.balance >= 0
-          && data.lastObservationId is string && data.lastObservationId.size() > 0
-          && !data.lastObservationId.matches('.*[/].*')
-          && data.get('lastSpinId', '') == gamificationPreviousSpinId(userId)
-          && data.updatedAt == request.time
-          && data.balance == gamificationPreviousBalance(userId) + 4
-          && !exists(claim)
-          && getAfter(claim).data.tokens == 4
-          && getAfter(claim).data.claimedAt == request.time
-          && exists(gamificationObservationPath(userId, data.lastObservationId));
+      && data.keys().hasOnly(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
+      && data.balance is int && data.balance >= 0
+      && data.lastObservationId is string && data.lastObservationId.size() > 0
+      && !data.lastObservationId.matches('.*[/].*')
+      && data.get('lastSpinId', '') == gamificationPreviousSpinId(userId)
+      && data.updatedAt == request.time
+      && data.balance == gamificationPreviousBalance(userId) + 4
+      && !exists(claim)
+      && getAfter(claim).data.tokens == 4
+      && getAfter(claim).data.claimedAt == request.time
+      && exists(gamificationObservationPath(userId, data.lastObservationId));
     }
 
     function gamificationValidClaim(userId, observationId) {
       let data = request.resource.data;
       let wallet = getAfter(gamificationWalletPath(userId)).data;
       return data.keys().hasAll(['tokens', 'claimedAt'])
-          && data.keys().hasOnly(['tokens', 'claimedAt'])
-          && data.tokens is int && data.tokens == 4
-          && data.claimedAt == request.time
-          && exists(gamificationObservationPath(userId, observationId))
-          && wallet.lastObservationId == observationId
-          && wallet.balance == gamificationPreviousBalance(userId) + 4
-          && wallet.updatedAt == request.time;
+      && data.keys().hasOnly(['tokens', 'claimedAt'])
+      && data.tokens is int && data.tokens == 4
+      && data.claimedAt == request.time
+      && exists(gamificationObservationPath(userId, observationId))
+      && wallet.lastObservationId == observationId
+      && wallet.balance == gamificationPreviousBalance(userId) + 4
+      && wallet.updatedAt == request.time;
     }
 
     function slotSymbol(id) {
@@ -977,12 +1287,12 @@ service cloud.firestore {
 
     function slotHorizontalCount(board) {
       return slotLine(board, 0, 1, 2) + slotLine(board, 3, 4, 5)
-          + slotLine(board, 6, 7, 8) + slotLine(board, 9, 10, 11);
+      + slotLine(board, 6, 7, 8) + slotLine(board, 9, 10, 11);
     }
 
     function slotDiagonalCount(board) {
       return slotLine(board, 0, 4, 8) + slotLine(board, 3, 7, 11)
-          + slotLine(board, 6, 4, 2) + slotLine(board, 9, 7, 5);
+      + slotLine(board, 6, 4, 2) + slotLine(board, 9, 7, 5);
     }
 
     function slotValidReceipt(data) {
@@ -990,17 +1300,17 @@ service cloud.firestore {
       let horizontal = slotHorizontalCount(board);
       let diagonal = slotDiagonalCount(board);
       return data.keys().hasAll(['bet', 'payout', 'board', 'createdAt'])
-          && data.keys().hasOnly(['bet', 'payout', 'board', 'createdAt'])
-          && data.bet is int && data.bet > 0 && data.bet <= 3074457345618258602
-          && data.payout is int && data.payout >= 0
-          && data.createdAt == request.time
-          && board is list && board.size() == 12
-          && slotSymbol(board[0]) && slotSymbol(board[1]) && slotSymbol(board[2])
-          && slotSymbol(board[3]) && slotSymbol(board[4]) && slotSymbol(board[5])
-          && slotSymbol(board[6]) && slotSymbol(board[7]) && slotSymbol(board[8])
-          && slotSymbol(board[9]) && slotSymbol(board[10]) && slotSymbol(board[11])
-          && horizontal + diagonal <= 1
-          && data.payout == data.bet * (horizontal * 2 + diagonal * 3);
+      && data.keys().hasOnly(['bet', 'payout', 'board', 'createdAt'])
+      && data.bet is int && data.bet > 0 && data.bet <= 3074457345618258602
+      && data.payout is int && data.payout >= 0
+      && data.createdAt == request.time
+      && board is list && board.size() == 12
+      && slotSymbol(board[0]) && slotSymbol(board[1]) && slotSymbol(board[2])
+      && slotSymbol(board[3]) && slotSymbol(board[4]) && slotSymbol(board[5])
+      && slotSymbol(board[6]) && slotSymbol(board[7]) && slotSymbol(board[8])
+      && slotSymbol(board[9]) && slotSymbol(board[10]) && slotSymbol(board[11])
+      && horizontal + diagonal <= 1
+      && data.payout == data.bet * (horizontal * 2 + diagonal * 3);
     }
 
     function gamificationValidSpinWallet(userId) {
@@ -1008,15 +1318,15 @@ service cloud.firestore {
       let receipt = gamificationSpinPath(userId, data.lastSpinId);
       let spin = getAfter(receipt).data;
       return data.keys().hasAll(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
-          && data.keys().hasOnly(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
-          && data.diff(resource.data).affectedKeys().hasOnly(['balance', 'lastSpinId', 'updatedAt'])
-          && data.lastSpinId is string && data.lastSpinId.matches('[A-Za-z0-9-]{1,100}')
-          && !exists(receipt) && slotValidReceipt(spin)
-          && resource.data.balance is int && resource.data.balance >= spin.bet
-          && resource.data.balance - spin.bet <= 9223372036854775807 - spin.payout
-          && data.balance is int && data.balance >= 0
-          && data.balance == resource.data.balance - spin.bet + spin.payout
-          && data.updatedAt == request.time;
+      && data.keys().hasOnly(['balance', 'lastObservationId', 'lastSpinId', 'updatedAt'])
+      && data.diff(resource.data).affectedKeys().hasOnly(['balance', 'lastSpinId', 'updatedAt'])
+      && data.lastSpinId is string && data.lastSpinId.matches('[A-Za-z0-9-]{1,100}')
+      && !exists(receipt) && slotValidReceipt(spin)
+      && resource.data.balance is int && resource.data.balance >= spin.bet
+      && resource.data.balance - spin.bet <= 9223372036854775807 - spin.payout
+      && data.balance is int && data.balance >= 0
+      && data.balance == resource.data.balance - spin.bet + spin.payout
+      && data.updatedAt == request.time;
     }
 
     function gamificationValidSpin(userId, spinId) {
@@ -1024,66 +1334,134 @@ service cloud.firestore {
       let before = get(gamificationWalletPath(userId)).data;
       let after = getAfter(gamificationWalletPath(userId)).data;
       return spinId.matches('[A-Za-z0-9-]{1,100}') && slotValidReceipt(data)
-          && before.balance is int && before.balance >= data.bet
-          && before.balance - data.bet <= 9223372036854775807 - data.payout
-          && after.lastSpinId == spinId
-          && after.balance == before.balance - data.bet + data.payout
-          && after.updatedAt == request.time;
+      && before.balance is int && before.balance >= data.bet
+      && before.balance - data.bet <= 9223372036854775807 - data.payout
+      && after.lastSpinId == spinId
+      && after.balance == before.balance - data.bet + data.payout
+      && after.updatedAt == request.time;
     }
 
     match /gamification/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
+      allow read: if isUser(userId);
 
-      allow create: if request.auth != null && request.auth.uid == userId
-          && gamificationValidWallet(userId);
+      allow create: if isUser(userId)
+      && gamificationValidWallet(userId);
 
-      allow update: if request.auth != null && request.auth.uid == userId
-          && (gamificationValidWallet(userId) || gamificationValidSpinWallet(userId));
+      allow update: if isUser(userId)
+      && (gamificationValidWallet(userId) || gamificationValidSpinWallet(userId));
 
       allow delete: if false;
 
       match /journalClaims/{observationId} {
-        allow read: if request.auth != null && request.auth.uid == userId;
+        allow read: if isUser(userId);
 
-        allow create: if request.auth != null && request.auth.uid == userId
-            && gamificationValidClaim(userId, observationId);
+        allow create: if isUser(userId)
+        && gamificationValidClaim(userId, observationId);
 
         allow update, delete: if false;
       }
 
       match /slotSpins/{spinId} {
-        allow read: if request.auth != null && request.auth.uid == userId;
+        allow read: if isUser(userId);
 
-        allow create: if request.auth != null && request.auth.uid == userId
-            && gamificationValidSpin(userId, spinId);
+        allow create: if isUser(userId)
+        && gamificationValidSpin(userId, spinId);
 
         allow update, delete: if false;
       }
     }
 
     // Following relationships
-    match /follows/{followId} {
-      function validFollow() {
-        let data = request.resource.data;
+
+    // Pending follow requests
+    match /followRequests/{requestId} {
+      function validRequest() {
+        let d = request.resource.data;
         return signedIn()
-          && data.keys().hasAll(['followerId', 'followingId', 'createdAt'])
-          && data.keys().hasOnly(['followerId', 'followingId', 'createdAt'])
-          && data.followerId == request.auth.uid
-          && data.followingId is string
-          && data.followingId != request.auth.uid
-          && followId == data.followerId + '_' + data.followingId
-          && data.createdAt == request.time
-          && exists(/databases/$(database)/documents/users/$(data.followingId));
+        && isAccountActive(request.auth.uid)
+        && d.keys().hasAll([
+          'followerId', 'followingId', 'eventId', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'followerId', 'followingId', 'eventId', 'createdAt'
+        ])
+        && d.followerId == request.auth.uid
+        && d.followingId is string
+        && d.followingId != d.followerId
+        && requestId == d.followerId + '_' + d.followingId
+        && d.eventId is string
+        && d.eventId.size() > 0
+        && d.createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(d.followingId))
+        && usersDoc(d.followingId).get('isPrivate', false) == true;
+      }
+
+      allow get: if signedIn()
+      && (resource == null
+      || resource.data.followerId == request.auth.uid
+      || resource.data.followingId == request.auth.uid);
+
+      allow list: if signedIn()
+      && resource.data.followingId == request.auth.uid;
+
+      allow create: if validRequest();
+      allow update: if false;
+
+      allow delete: if signedIn()
+      && (resource.data.followerId == request.auth.uid
+      || resource.data.followingId == request.auth.uid);
+    }
+
+    // Approved follow relationships
+    match /follows/{followId} {
+      function validFollowData() {
+        let d = request.resource.data;
+        return signedIn()
+        && d.keys().hasAll([
+          'followerId', 'followingId', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'followerId', 'followingId', 'createdAt'
+        ])
+        && d.followerId is string
+        && d.followingId is string
+        && d.followerId != d.followingId
+        && followId == d.followerId + '_' + d.followingId
+        && d.createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(d.followingId));
+      }
+
+      function approvedRequest() {
+        let d = request.resource.data;
+        let path = /databases/$(database)/documents/followRequests/$(followId);
+
+        return request.auth.uid == d.followingId
+        && exists(path)
+        && get(path).data.followerId == d.followerId
+        && get(path).data.followingId == d.followingId
+        && !existsAfter(path);
       }
 
       allow read: if signedIn();
-      allow create: if validFollow();
 
-      allow update: if validFollow()
-        && resource.data.followerId == request.auth.uid
-        && resource.data.followingId == request.resource.data.followingId;
+      allow create: if validFollowData()
+      && (
+        (
+          request.auth.uid == request.resource.data.followerId
+          && isAccountActive(request.auth.uid)
+          && usersDoc(request.resource.data.followingId)
+            .get('isPrivate', false) == false
+        )
+        || approvedRequest()
+      );
 
-      allow delete: if isUser(resource.data.followerId);
+      allow update: if false;
+
+      allow delete: if signedIn()
+      && (
+        resource.data.followerId == request.auth.uid
+        || resource.data.followingId == request.auth.uid
+      );
     }
 
     // Private account moderation
@@ -1092,26 +1470,26 @@ service cloud.firestore {
       let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastModerationActionId);
       let history = getAfter(historyPath).data;
       let previousFlag = resource == null
-        ? false
-        : resource.data.get('isFlagged', false);
+      ? false
+      : resource.data.get('isFlagged', false);
       return data.keys().hasAll(['isFlagged', 'lastModerationActionId'])
-        && data.keys().hasOnly(['isFlagged', 'lastModerationActionId'])
-        && exists(/databases/$(database)/documents/users/$(userId))
-        && data.isFlagged is bool
-        && data.isFlagged != previousFlag
-        && data.lastModerationActionId is string
-        && !exists(historyPath)
-        && existsAfter(historyPath)
-        && history.adminId == request.auth.uid
-        && history.targetUserId == userId
-        && history.action == (data.isFlagged ? 'flag' : 'unflag')
-        && history.createdAt == request.time;
+      && data.keys().hasOnly(['isFlagged', 'lastModerationActionId'])
+      && exists(/databases/$(database)/documents/users/$(userId))
+      && data.isFlagged is bool
+      && data.isFlagged != previousFlag
+      && data.lastModerationActionId is string
+      && !exists(historyPath)
+      && existsAfter(historyPath)
+      && history.adminId == request.auth.uid
+      && history.targetUserId == userId
+      && history.action == (data.isFlagged ? 'flag' : 'unflag')
+      && history.createdAt == request.time;
     }
 
     function validSuspensionDuration(expiration, days) {
       let expected = request.time + duration.value(days, 'd');
       return expiration >= expected - duration.value(5, 'm')
-        && expiration <= expected + duration.value(5, 'm');
+      && expiration <= expected + duration.value(5, 'm');
     }
 
     function validAccountSuspension(userId) {
@@ -1119,94 +1497,304 @@ service cloud.firestore {
       let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
       let history = getAfter(historyPath).data;
       return resource.data.get('permission', 'user') == 'user'
-        && resource.data.get('accountStatus', 'active') == 'active'
-        && data.diff(resource.data).affectedKeys().hasOnly([
-          'accountStatus',
-          'suspendedUntil',
-          'lastStatusActionId'
-        ])
-        && data.accountStatus == 'suspended'
-        && data.suspendedUntil is timestamp
-        && (validSuspensionDuration(data.suspendedUntil, 1)
-           || validSuspensionDuration(data.suspendedUntil, 3)
-           || validSuspensionDuration(data.suspendedUntil, 7)
-           || validSuspensionDuration(data.suspendedUntil, 30)
-        )
-        && data.lastStatusActionId is string
-        && !exists(historyPath)
-        && existsAfter(historyPath)
-        && history.adminId == request.auth.uid
-        && history.targetUserId == userId
-        && history.action == 'suspend'
-        && history.createdAt == request.time;
+      && isActiveProfile(resource.data)
+      && data.diff(resource.data).affectedKeys().hasOnly([
+        'accountStatus',
+        'suspendedUntil',
+        'lastStatusActionId'
+      ])
+      && data.accountStatus == 'suspended'
+      && data.suspendedUntil is timestamp
+      && (validSuspensionDuration(data.suspendedUntil, 1)
+      || validSuspensionDuration(data.suspendedUntil, 3)
+      || validSuspensionDuration(data.suspendedUntil, 7)
+      || validSuspensionDuration(data.suspendedUntil, 30)
+      )
+      && data.lastStatusActionId is string
+      && !exists(historyPath)
+      && existsAfter(historyPath)
+      && history.adminId == request.auth.uid
+      && history.targetUserId == userId
+      && history.action == 'suspend'
+      && history.createdAt == request.time;
     }
+    function validAccountLiftSuspension(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
+      let history = getAfter(historyPath).data;
 
+      return resource.data.get('permission', 'user') == 'user'
+      && resource.data.get('accountStatus', 'active') == 'suspended'
+      && !isActiveProfile(resource.data)
+      && data.diff(resource.data).affectedKeys().hasOnly([
+        'accountStatus',
+        'suspendedUntil',
+        'lastStatusActionId'
+      ])
+      && data.accountStatus == 'active'
+      && !('suspendedUntil' in data)
+      && data.lastStatusActionId is string
+      && !exists(historyPath)
+      && existsAfter(historyPath)
+      && history.adminId == request.auth.uid
+      && history.targetUserId == userId
+      && history.action == 'liftSuspension'
+      && history.createdAt == request.time;
+    }
+    function validAccountBan(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
+      let history = getAfter(historyPath).data;
+
+      return resource.data.get('permission', 'user') == 'user'
+      && resource.data.get('accountStatus', 'active') in ['active', 'suspended']
+      && data.diff(resource.data).affectedKeys().hasOnly([
+        'accountStatus',
+        'suspendedUntil',
+        'lastStatusActionId'
+      ])
+      && data.accountStatus == 'banned'
+      && !('suspendedUntil' in data)
+      && data.lastStatusActionId is string
+      && !exists(historyPath)
+      && existsAfter(historyPath)
+      && history.adminId == request.auth.uid
+      && history.targetUserId == userId
+      && history.action == 'ban'
+      && history.createdAt == request.time;
+    }
+    function validAccountUnban(userId) {
+      let data = request.resource.data;
+      let historyPath = /databases/$(database)/documents/moderationHistory/$(data.lastStatusActionId);
+      let history = getAfter(historyPath).data;
+
+      return resource.data.get('permission', 'user') == 'user'
+      && resource.data.get('accountStatus', 'active') == 'banned'
+      && data.diff(resource.data).affectedKeys().hasOnly([
+        'accountStatus',
+        'suspendedUntil',
+        'lastStatusActionId'
+      ])
+      && data.accountStatus == 'active'
+      && !('suspendedUntil' in data)
+      && data.lastStatusActionId is string
+      && !exists(historyPath)
+      && existsAfter(historyPath)
+      && history.adminId == request.auth.uid
+      && history.targetUserId == userId
+      && history.action == 'unban'
+      && history.createdAt == request.time;
+    }
     function validFlagHistory(actionId, data) {
       let moderationPath = /databases/$(database)/documents/accountModeration/$(data.targetUserId);
       let after = getAfter(moderationPath).data;
       let previousFlag = exists(moderationPath)
-        ? get(moderationPath).data.isFlagged
-        : false;
+      ? get(moderationPath).data.isFlagged
+      : false;
       return after.lastModerationActionId == actionId
-        && previousFlag != after.isFlagged
-        && after.isFlagged == (data.action == 'flag');
+      && previousFlag != after.isFlagged
+      && after.isFlagged == (data.action == 'flag');
     }
-
     function validSuspensionHistory(actionId, data) {
       let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
       let before = get(userPath).data;
       let after = getAfter(userPath).data;
       return exists(userPath)
-        && before.get('permission', 'user') == 'user'
-        && before.get('accountStatus', 'active') == 'active'
-        && after.accountStatus == 'suspended'
-        && after.lastStatusActionId == actionId
-        && after.suspendedUntil is timestamp
-        && after.suspendedUntil > request.time;
+      && before.get('permission', 'user') == 'user'
+      && isActiveProfile(before)
+      && after.accountStatus == 'suspended'
+      && after.lastStatusActionId == actionId
+      && after.suspendedUntil is timestamp
+      && after.suspendedUntil > request.time;
     }
+    function validLiftSuspensionHistory(actionId, data) {
+      let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
+      let before = get(userPath).data;
+      let after = getAfter(userPath).data;
+      return exists(userPath)
+      && before.get('permission', 'user') == 'user'
+      && before.get('accountStatus', 'active') == 'suspended'
+      && !isActiveProfile(before)
+      && after.accountStatus == 'active'
+      && !('suspendedUntil' in after)
+      && after.lastStatusActionId == actionId;
+    }
+    function validBanHistory(actionId, data) {
+      let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
+      let before = get(userPath).data;
+      let after = getAfter(userPath).data;
+      return exists(userPath)
+      && before.get('permission', 'user') == 'user'
+      && before.get('accountStatus', 'active') in ['active', 'suspended']
+      && after.accountStatus == 'banned'
+      && !('suspendedUntil' in after)
+      && after.lastStatusActionId == actionId
+      && data.reason in [
+        'Inappropriate content',
+        'Harassment or bullying',
+        'Spam or misleading content',
+        'Misuse of application features',
+        'Repeated community guideline violations'
+      ];
+    }
+    function validUnbanHistory(actionId, data) {
+      let userPath = /databases/$(database)/documents/users/$(data.targetUserId);
+      let before = get(userPath).data;
+      let after = getAfter(userPath).data;
 
+      return exists(userPath)
+      && before.get('permission', 'user') == 'user'
+      && before.get('accountStatus', 'active') == 'banned'
+      && after.accountStatus == 'active'
+      && !('suspendedUntil' in after)
+      && after.lastStatusActionId == actionId;
+    }
     function validModerationAction(actionId) {
       let data = request.resource.data;
       return data.keys().hasAll([
-          'adminId', 'targetUserId', 'action', 'reason', 'createdAt'])
-        && data.keys().hasOnly([
-          'adminId', 'targetUserId', 'action', 'reason', 'createdAt'])
-        && data.adminId == request.auth.uid
-        && data.targetUserId is string
-        && data.reason is string
-        && data.reason.size() > 0
-        && data.reason.size() <= 500
-        && data.reason.matches('(?s).*\\S.*')
-        && data.createdAt == request.time
-        && (
-          (
-            data.action in ['flag', 'unflag']
-            && validFlagHistory(actionId, data)
-          )
-          || (
-            data.action == 'suspend'
-            && validSuspensionHistory(actionId, data)
-          )
-        );
+        'adminId', 'targetUserId', 'action', 'reason', 'createdAt'])
+      && data.keys().hasOnly([
+        'adminId', 'targetUserId', 'action', 'reason', 'createdAt'])
+      && data.adminId == request.auth.uid
+      && data.targetUserId is string
+      && data.reason is string
+      && data.reason.size() > 0
+      && data.reason.size() <= 500
+      && data.reason.matches('(?s).*\\S.*')
+      && data.createdAt == request.time
+      && (
+        (
+          data.action in ['flag', 'unflag']
+          && validFlagHistory(actionId, data)
+        )
+        || (
+          data.action == 'suspend'
+          && validSuspensionHistory(actionId, data)
+        )
+        || (
+          data.action == 'liftSuspension'
+          && validLiftSuspensionHistory(actionId, data)
+        )
+        || (
+          data.action == 'ban'
+          && validBanHistory(actionId, data)
+        )
+        || (
+          data.action == 'unban'
+          && validUnbanHistory(actionId, data)
+        )
+      );
     }
 
     match /accountModeration/{userId} {
       allow read: if isAdmin();
 
       allow create, update: if isAdmin()
-        && validAccountFlagUpdate(userId);
+      && validAccountFlagUpdate(userId);
 
       allow delete: if false;
     }
 
     // Moderation history
     match /moderationHistory/{actionId} {
-      allow read: if isAdmin();
+      allow get: if isAdmin()
+      || (request.auth != null
+      && resource.data.targetUserId == request.auth.uid
+      && resource.data.action == 'ban'
+      && usersDoc(request.auth.uid).get('accountStatus', 'active') == 'banned'
+      && usersDoc(request.auth.uid).get('lastStatusActionId', '') == actionId);
+
+      allow list: if isAdmin();
 
       allow create: if isAdmin()
-        && validModerationAction(actionId);
+      && validModerationAction(actionId);
 
       allow update, delete: if false;
+    }
+
+    match /contentReports/{reportId} {
+
+      allow read: if isAdmin();
+
+      allow create: if signedIn()
+      && isAccountActive(request.auth.uid)
+      && request.resource.data.keys().hasAll([
+        'postId', 'reporterId', 'authorId',
+        'reason', 'details', 'status', 'createdAt'
+      ])
+      && request.resource.data.keys().hasOnly([
+        'postId', 'reporterId', 'authorId',
+        'reason', 'details', 'status', 'createdAt'
+      ])
+      && request.resource.data.postId is string
+      && request.resource.data.postId.size() > 0
+      && request.resource.data.reporterId == request.auth.uid
+      && reportId == request.resource.data.postId
+      + '_' + request.auth.uid
+      && exists(
+        /databases/$(database)/documents/posts/$(request.resource.data.postId)
+      )
+      && request.resource.data.authorId ==
+      get(
+        /databases/$(database)/documents/posts/$(request.resource.data.postId)
+      ).data.userId
+      && request.resource.data.authorId != request.auth.uid
+      && request.resource.data.reason in [
+        'Inappropriate content',
+        'Harassment or bullying',
+        'Spam or misleading content',
+        'Inaccurate species identification'
+      ]
+      && request.resource.data.details is string
+      && request.resource.data.details.size() <= 300
+      && request.resource.data.status == 'pending'
+      && request.resource.data.createdAt == request.time;
+
+      function validPhotoRemovalResolution() {
+        let path = /databases/$(database)/documents/posts/$(resource.data.postId);
+        let before = get(path).data;
+        let after = getAfter(path).data;
+        let data = request.resource.data;
+
+        return before.get('type', '') != 'verification'
+        && before.photoCount is int
+        && before.photoCount >= 1
+        && before.photoCount <= 5
+        && after.photoCount == before.photoCount - 1
+        && data.removedPhotoIndex is int
+        && data.removedPhotoIndex >= 0
+        && data.removedPhotoIndex < before.photoCount;
+      }
+
+      allow update: if isAdmin()
+      && resource.data.status == 'pending'
+      && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly([
+        'status',
+        'resolvedBy',
+        'resolution',
+        'resolvedAt',
+        'removedPhotoIndex'
+      ])
+      && (
+        (request.resource.data.status == 'dismissed'
+        && !('removedPhotoIndex' in request.resource.data))
+        ||
+        (request.resource.data.status == 'photo_removed'
+        && validPhotoRemovalResolution())
+        ||
+        (request.resource.data.status == 'post_removed'
+        && !('removedPhotoIndex' in request.resource.data)
+        && adminPostRemoval(resource.data.postId))
+      )
+      && request.resource.data.resolvedBy == request.auth.uid
+      && request.resource.data.resolution is string
+      && request.resource.data.resolution.size() >= 1
+      && request.resource.data.resolution.size() <= 300
+      && request.resource.data.resolution.matches('(?s).*\\S.*')
+      && request.resource.data.resolvedAt == request.time;
+
+      allow delete: if false;
     }
 
     // Anything not listed above is closed.

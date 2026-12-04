@@ -50,7 +50,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
@@ -82,6 +84,7 @@ fun UserProfileScreen(
     )
 
     val uiState = viewModel.uiState
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     var selectedPost by remember { mutableStateOf<Post?>(null) }
     var commentsPostId by remember { mutableStateOf<String?>(null) }
 
@@ -93,7 +96,8 @@ fun UserProfileScreen(
             onOpenSpeciesCards = onOpenSpeciesCards,
             modifier = modifier,
             canFollow = viewModel.canFollow,
-            onToggleFollow = viewModel::toggleFollow
+            onToggleFollow = viewModel::toggleFollow,
+            canInteract = activeUser.canInteract
         )
 
         selectedPost?.let { selected ->
@@ -144,6 +148,7 @@ fun UserProfileScreenContent(
     onOpenSpeciesCards: () -> Unit = {},
     canFollow: Boolean = false,
     onToggleFollow: () -> Unit = {},
+    canInteract: Boolean = true,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -306,18 +311,40 @@ fun UserProfileScreenContent(
                             .padding(horizontal = AppStyle.dimens.lg)
                             .padding(top = AppStyle.dimens.md)
                     ) {
+
+                        // Check whether the follow relationship has finished loading.
+                        val relationshipLoaded =
+                            uiState.isFollowing != null &&
+                                uiState.isFollowRequestPending != null
+
+                        // Display Following for approved followers.
                         if (uiState.isFollowing == true) {
                             OutlinedButton(
                                 onClick = onToggleFollow,
-                                enabled = !uiState.isUpdatingFollow,
+                                enabled = relationshipLoaded &&
+                                    !uiState.isUpdatingFollow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Following")
                             }
+
+                            // Display Requested while waiting for approval.
+                        } else if (uiState.isFollowRequestPending == true) {
+                            OutlinedButton(
+                                onClick = onToggleFollow,
+                                enabled = relationshipLoaded &&
+                                    !uiState.isUpdatingFollow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Requested")
+                            }
+
+                            // Display Follow if no relationship exists.
                         } else {
                             Button(
                                 onClick = onToggleFollow,
-                                enabled = uiState.isFollowing != null &&
+                                enabled = canInteract &&
+                                    relationshipLoaded &&
                                     !uiState.isUpdatingFollow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -325,6 +352,7 @@ fun UserProfileScreenContent(
                             }
                         }
 
+                        // Display errors from follow-related operations.
                         uiState.followErrorMessage?.let { message ->
                             Text(
                                 text = message,
@@ -335,6 +363,7 @@ fun UserProfileScreenContent(
                     }
                 }
             }
+
 
             // Read-only Bio
             item(span = { GridItemSpan(3) }) {
@@ -358,21 +387,58 @@ fun UserProfileScreenContent(
                 }
             }
 
-            // Post divider
+
+            // Separate the profile information from the posts.
             item(span = { GridItemSpan(3) }) {
                 HorizontalDivider(color = AppStyle.colors.divider)
             }
 
-            // User's post thumbnails
-            items(
-                items = uiState.posts,
-                key = { post -> post.id }
-            ) { post ->
-                UserProfilePostThumbnail(
-                    post = post,
-                    onClick = { onPostClick(post) }
-                )
+            // Determine whether the viewer can see the user's posts.
+            val canViewPosts =
+                !uiState.targetAccountPrivate ||
+                    uiState.isFollowing == true
+
+            if (!canViewPosts) {
+
+                // Display a private-account message instead of post thumbnails.
+                item(span = { GridItemSpan(3) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AppStyle.dimens.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "This Account is Private",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AppStyle.colors.textPrimary
+                        )
+
+                        Text(
+                            text = "Follow this account to see their posts.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppStyle.colors.textSecondary,
+                            modifier = Modifier.padding(
+                                top = AppStyle.dimens.sm
+                            )
+                        )
+                    }
+                }
+
+            } else {
+
+                // Display posts for public accounts and approved followers.
+                items(
+                    items = uiState.posts,
+                    key = { post -> post.id }
+                ) { post ->
+                    UserProfilePostThumbnail(
+                        post = post,
+                        onClick = { onPostClick(post) }
+                    )
+                }
             }
+
 
             if (uiState.isLoadingPosts) {
                 item(span = { GridItemSpan(3) }) {
@@ -417,7 +483,7 @@ private fun UserProfilePostThumbnail(
 
         value = if (post.photoCount > 0) {
             try {
-                val bytes = photoLoader.load(post.id, 0)
+                val bytes = photoLoader.load(post.id, 0, post.photoCount)
                 if (bytes != null) UserProfileThumbnailState.Loaded(bytes) else UserProfileThumbnailState.Unavailable
             } catch (e: CancellationException) {
                 throw e
@@ -448,10 +514,10 @@ private fun UserProfilePostThumbnail(
             }
             photoState is UserProfileThumbnailState.Loaded -> {
                 val bytes = (photoState as UserProfileThumbnailState.Loaded).bytes
-                val request = remember(context, bytes, post.id) {
+                val request = remember(context, bytes, post.id, post.photoCount) {
                     ImageRequest.Builder(context)
                         .data(ByteBuffer.wrap(bytes))
-                        .memoryCacheKey("photo:${post.id}:0")
+                        .memoryCacheKey("photo:${post.id}:0:${post.photoCount}:${bytes.contentHashCode()}")
                         .build()
                 }
                 AsyncImage(

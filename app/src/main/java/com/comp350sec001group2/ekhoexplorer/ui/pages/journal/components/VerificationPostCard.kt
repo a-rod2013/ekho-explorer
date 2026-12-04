@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.journal.components
 
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,7 @@ fun VerificationPostCard(
     polls: PollRepository = rememberPollRepository(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     val d = AppStyle.dimens
     val c = AppStyle.colors
 
@@ -94,12 +96,12 @@ fun VerificationPostCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(d.sm)) {
                         Button(
                             onClick = { viewModel.onVote(PollChoice.YES) },
-                            enabled = state.canVote,
+                            enabled = state.canVote && activeUser.canInteract,
                             modifier = Modifier.testTag("poll-yes"),
                         ) { Text("Yes, it matches") }
                         OutlinedButton(
                             onClick = { viewModel.onVote(PollChoice.NO) },
-                            enabled = state.canVote,
+                            enabled = state.canVote && activeUser.canInteract,
                             modifier = Modifier.testTag("poll-no"),
                         ) { Text("No") }
                     }

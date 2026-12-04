@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 
 @Composable
 fun FeedScreen(
@@ -55,6 +56,7 @@ fun FeedScreen(
     onNewPost: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     val unreadNotifications by viewModel.unreadNotifications.collectAsStateWithLifecycle()
     var commentsPostId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -76,12 +78,14 @@ fun FeedScreen(
             onSignOut = onSignOut,
             onUserClick = onUserClick,
             actionButton = {
-                FloatingActionButton(
-                    onClick = onNewPost,
-                    containerColor = AppStyle.colors.accent,
-                    contentColor = AppStyle.colors.onAccent,
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "New post")
+                if (activeUser.canInteract) {
+                    FloatingActionButton(
+                        onClick = onNewPost,
+                        containerColor = AppStyle.colors.accent,
+                        contentColor = AppStyle.colors.onAccent,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "New post")
+                    }
                 }
             },
         )
@@ -166,6 +170,7 @@ fun FeedScreenContent(
                                 ) {
                                     com.comp350sec001group2.ekhoexplorer.ui.components.PostMenu(
                                         username = post.username,
+                                        postId = post.id,
                                         isOwner = post.userId.isNotEmpty() && post.userId == uiState.currentUserId,
                                         onDelete = { onDeletePost(post.id) },
                                         onHideUser = { onHideUser(post.userId) },

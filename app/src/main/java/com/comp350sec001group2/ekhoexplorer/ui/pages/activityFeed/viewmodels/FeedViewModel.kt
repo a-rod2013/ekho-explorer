@@ -1,11 +1,11 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.activityFeed.viewmodels
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import android.util.Log
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreErrorKind
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreException
@@ -40,9 +40,9 @@ class FeedViewModel(
     val photos: PhotoLoader = NoPhotoLoader,
 ) : ViewModel() {
 
-    /** Unread notifications, for the bell badge. */
+    /** Unread regular notifications plus pending follow requests, for the bell badge. */
     val unreadNotifications: StateFlow<Int> =
-        notifications.unreadCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+        notifications.badgeCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     private val query = MutableStateFlow("")
     private val error = MutableStateFlow<FirestoreErrorKind?>(null)
@@ -113,8 +113,8 @@ class FeedViewModel(
             }
         }
     }
-    fun onVote(postId: String, tapped: Vote) = launchGuarded { repository.vote(postId, tapped) }
-    fun onAddPost(caption: String, imageUrls: List<String>) = launchGuarded { repository.addPost(caption, imageUrls) }
+    fun onVote(postId: String, tapped: Vote) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.vote(postId, tapped) }
+    fun onAddPost(caption: String, imageUrls: List<String>) = launchGuarded { if (EhkoCache.activeUser.canInteract) repository.addPost(caption, imageUrls) }
     fun onDeletePost(postId: String) = launchGuarded { repository.deletePost(postId) }
     fun onHideUser(userId: String) = launchGuarded { relations.hidePostsFrom(userId) }
     fun onBlockUser(userId: String) = launchGuarded { relations.block(userId) }
@@ -145,6 +145,7 @@ class FeedViewModel(
                 block()
                 error.value = null
             } catch (e: FirestoreException) {
+                Log.e("FeedDebug", "Feed operation failed: ${e.kind}", e)
                 error.value = e.kind
             }
         }

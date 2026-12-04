@@ -13,6 +13,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
@@ -44,7 +45,12 @@ internal sealed interface PhotoState {
 }
 
 @Composable
-fun PhotoCarousel(postId: String, count: Int, modifier: Modifier = Modifier) {
+fun PhotoCarousel(
+    postId: String,
+    count: Int,
+    modifier: Modifier = Modifier,
+    onPhotoSelected: ((Int, ByteArray?) -> Unit)? = null
+) {
     val pagerState = rememberPagerState(pageCount = { count })
     Box(modifier = modifier.fillMaxWidth().aspectRatio(1f)) {
         HorizontalPager(
@@ -52,7 +58,13 @@ fun PhotoCarousel(postId: String, count: Int, modifier: Modifier = Modifier) {
             beyondViewportPageCount = 0,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            StoredPhoto(postId = postId, index = page)
+            StoredPhoto(
+                postId = postId,
+                index = page,
+                photoCount = count,
+                selected = page == pagerState.currentPage,
+                onPhotoSelected = onPhotoSelected
+            )
         }
         if (count > 1) {
             PageDots(
@@ -67,17 +79,32 @@ fun PhotoCarousel(postId: String, count: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun StoredPhoto(postId: String, index: Int) {
+private fun StoredPhoto(
+    postId: String,
+    index: Int,
+    photoCount: Int,
+    selected: Boolean = false,
+    onPhotoSelected: ((Int, ByteArray?) -> Unit)? = null
+) {
     val loader = LocalPhotoLoader.current
-    var attempt by remember(postId, index) { mutableIntStateOf(0) }
-    val state by produceState<PhotoState>(PhotoState.Loading, postId, index, loader, attempt) {
+    var attempt by remember(postId, index, photoCount) { mutableIntStateOf(0) }
+    val state by produceState<PhotoState>(PhotoState.Loading, postId, index, photoCount, loader, attempt) {
         value = PhotoState.Loading
         value = try {
-            loader.load(postId, index)?.let { PhotoState.Loaded(it) } ?: PhotoState.Unavailable
+            loader.load(postId, index, photoCount)?.let { PhotoState.Loaded(it) } ?: PhotoState.Unavailable
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             PhotoState.Unavailable
+        }
+    }
+
+    if (selected && onPhotoSelected != null) {
+        LaunchedEffect(postId, index, state) {
+            onPhotoSelected(
+                index,
+                (state as? PhotoState.Loaded)?.bytes
+            )
         }
     }
 
@@ -98,7 +125,7 @@ private fun StoredPhoto(postId: String, index: Int) {
                     ImageRequest.Builder(context)
                         .data(ByteBuffer.wrap(current.bytes))
                         // Bytes have no identity of their own, so name the entry for the memory cache.
-                        .memoryCacheKey("photo:$postId:$index")
+                        .memoryCacheKey("photo:$postId:$index:$photoCount:${current.bytes.contentHashCode()}")
                         .build()
                 }
                 AsyncImage(

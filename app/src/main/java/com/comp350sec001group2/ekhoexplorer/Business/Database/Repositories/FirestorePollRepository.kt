@@ -16,6 +16,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetCardQue
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetJournalPhotoQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetOpenPollsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPollPhotoQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserProfileQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.StreamUpdate
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Streams.ObserveMyVoteStream
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Streams.ObservePollStream
@@ -62,8 +63,28 @@ class FirestorePollRepository(
             PollPhotoData(photo.bytes, photo.width, photo.height)
         }
         val user = EhkoCache.activeUser
+
+        val profile = service.execute(
+            GetUserProfileQuery(ownerId),
+        ) ?: throw FirestoreException(
+            FirestoreErrorKind.NOT_FOUND,
+            "User profile not found",
+        )
+
         val pollId = FirestoreIds.newId()
-        service.execute(StartVerificationBatch(pollId, ownerId, user.userName, user.avatarUrl, card, photos, now))
+
+        service.execute(
+            StartVerificationBatch(
+                pollId = pollId,
+                ownerId = ownerId,
+                username = user.userName,
+                avatarUrl = user.avatarUrl,
+                card = card,
+                photos = photos,
+                clock(),
+                isPublic = !profile.isPrivate,
+            ),
+        )
         return pollId
     }
 

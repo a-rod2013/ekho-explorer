@@ -27,6 +27,7 @@ class StartVerificationBatch(
     private val card: JournalCard,
     private val photos: List<PollPhotoData>,
     private val nowMillis: Long,
+    private val isPublic: Boolean,
 ) : FirestoreBatch() {
 
     override fun stage(batch: BatchScope) {
@@ -67,6 +68,7 @@ class StartVerificationBatch(
         // The feed post. Its caption makes sense on its own, so a client that does not know poll posts still shows a text post.
         val post = mutableMapOf<String, Any?>(
             PostFields.USER_ID to ownerId,
+            PostFields.IS_PUBLIC to isPublic,
             PostFields.USERNAME to username,
             PostFields.IMAGE_URLS to emptyList<String>(),
             PostFields.CAPTION to "I think this is a $name$scientific. Does it match the photos?",

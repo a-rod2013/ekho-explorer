@@ -37,6 +37,7 @@ data class CardActions(
     val onShare: (() -> Unit)? = null,
     val onVerify: (() -> Unit)? = null,
     val onShowOnMap: (() -> Unit)? = null,
+    val shareEnabled: Boolean = true
 )
 
 @Composable
@@ -48,7 +49,16 @@ fun CardActionBar(actions: CardActions, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth().padding(vertical = AppStyle.dimens.xs),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            actions.onShare?.let { ActionItem(Icons.Filled.Share, "Share", "share-card", enabled = true, highlighted = false, onClick = it) }
+            actions.onShare?.let {
+                ActionItem(
+                    Icons.Filled.Share,
+                    "Share",
+                    "share-card",
+                    enabled = actions.shareEnabled,
+                    highlighted = false,
+                    onClick = it
+                )
+            }
             actions.onVerify?.let {
                 ActionItem(
                     icon = if (actions.verified) Icons.Filled.Verified else Icons.Outlined.Verified,

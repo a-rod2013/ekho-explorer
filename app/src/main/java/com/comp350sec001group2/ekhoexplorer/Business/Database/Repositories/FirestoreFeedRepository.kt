@@ -1,6 +1,9 @@
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
 
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingIdsQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowedPrivatePostsQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetUserProfileQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Batches.AddFeedPostWithPhotosBatch
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.AddFeedPostCommand
@@ -281,6 +284,7 @@ class FirestoreFeedRepository(
                     GetFeedPageQuery(
                         pageSize = PAGE_SIZE,
                         after = cursor,
+                        viewerId = userId,
                     ),
                 )
 
@@ -356,14 +360,26 @@ class FirestoreFeedRepository(
     ) {
         val user = EhkoCache.activeUser
 
+        require(user.isSignedIn)
+
+        val profile = service.execute(
+            GetUserProfileQuery(user.userId),
+        ) ?: throw FirestoreException(
+            FirestoreErrorKind.INVALID_ARGUMENT,
+            "User profile not found",
+        )
+
+        val isPublic = !profile.isPrivate
+
         if (photos.isEmpty()) {
             service.execute(
                 AddFeedPostCommand(
-                    user.userId,
-                    user.userName,
-                    user.avatarUrl,
-                    imageUrls,
-                    caption,
+                    userId = user.userId,
+                    username = user.userName,
+                    avatarUrl = user.avatarUrl,
+                    imageUrls = imageUrls,
+                    caption = caption,
+                    isPublic = isPublic,
                 ),
             )
         } else {
@@ -376,19 +392,19 @@ class FirestoreFeedRepository(
 
             service.execute(
                 AddFeedPostWithPhotosBatch(
-                    FirestoreIds.newId(),
-                    user.userId,
-                    user.userName,
-                    user.avatarUrl,
-                    caption,
-                    photos,
+                    postId = FirestoreIds.newId(),
+                    userId = user.userId,
+                    username = user.userName,
+                    avatarUrl = user.avatarUrl,
+                    caption = caption,
+                    photos = photos,
+                    isPublic = isPublic,
                 ),
             )
         }
 
         refresh()
     }
-
     override suspend fun deletePost(postId: String) {
         val userId = EhkoCache.activeUser.userId
 

@@ -32,7 +32,7 @@ class NotificationService(private val service: FirestoreService) {
      */
     suspend fun send(
         type: NotificationType,
-        postId: String,
+        postId: String = "",
         preview: String = "",
         commentId: String? = null,
         recipientId: String? = null,
@@ -97,7 +97,18 @@ class NotificationService(private val service: FirestoreService) {
         actorId: String,
         eventId: String?,
     ): String {
+
+        // Every follow-request notification must identify a request lifecycle.
+        if (type == NotificationType.FOLLOW_REQUEST) {
+            require(!eventId.isNullOrBlank()) {
+                "FOLLOW_REQUEST requires an eventId"
+            }
+        }
+
         val base = when (type) {
+            NotificationType.POST_REMOVED,
+            NotificationType.PHOTO_REMOVED ->
+                error("Moderation notifications require a moderation transaction")
             NotificationType.POST_LIKE ->
                 NotificationFields.postLikeId(postId, actorId)
 
@@ -125,6 +136,16 @@ class NotificationService(private val service: FirestoreService) {
                 NotificationFields.commentReplyId(
                     requireNotNull(commentId),
                 )
+
+            NotificationType.FOLLOW ->
+                NotificationFields.followId(actorId)
+
+            NotificationType.FOLLOW_REQUEST ->
+                NotificationFields.followRequestId(actorId)
+
+            NotificationType.FOLLOW_REQUEST_ACCEPTED ->
+                NotificationFields.followAcceptedId(actorId)
+
         }
 
         // Null retains the original ID format for older vote retractions.

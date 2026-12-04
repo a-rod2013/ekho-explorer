@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -57,6 +58,7 @@ fun NewPostScreen(
     viewModel: NewPostViewModel = viewModel(factory = newPostViewModelFactory),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     var captionApplied by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!captionApplied && initialCaption.isNotEmpty() && viewModel.state.value.caption.isEmpty()) {
@@ -156,7 +158,7 @@ fun NewPostScreen(
 
             Button(
                 onClick = viewModel::onPost,
-                enabled = state.canPost,
+                enabled = state.canPost && activeUser.canInteract,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (state.isPosting) {

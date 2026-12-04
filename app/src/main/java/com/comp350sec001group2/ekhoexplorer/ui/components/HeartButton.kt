@@ -25,13 +25,14 @@ fun HeartButton(
     hearted: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val d = AppStyle.dimens
-    val tint = if (hearted) AppStyle.colors.downvote else AppStyle.colors.textSecondary
+    val tint = if (!enabled) AppStyle.colors.textSecondary.copy(alpha = 0.4f) else if (hearted) AppStyle.colors.downvote else AppStyle.colors.textSecondary
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(d.pill))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = d.touchTarget)
             .padding(horizontal = d.md),
         verticalAlignment = Alignment.CenterVertically,
