@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.DeleteUserRelationCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.ActiveUser
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.SetUserRelationCommand
@@ -18,6 +19,15 @@ interface UserRelationsRepository {
 
     /** Hide this user's posts. Their comments stay visible. */
     suspend fun hidePostsFrom(targetUserId: String)
+
+    /** Restores this user's posts to the feed. */
+    suspend fun unhidePostsFrom(targetUserId: String)
+
+    /** Removes an existing block on a user. */
+    suspend fun unblock(targetUserId: String)
+
+    /** Retrieves all accounts blocked by the signed-in user. */
+    suspend fun getBlockedUserIds(): List<String>
 }
 
 class FirestoreUserRelationsRepository(
@@ -38,7 +48,76 @@ class FirestoreUserRelationsRepository(
 
     override suspend fun block(targetUserId: String) = set(targetUserId, RelationType.BLOCKED)
 
+    override suspend fun unblock(targetUserId: String) {
+        val me = EhkoCache.activeUser
+
+        if (!me.isSignedIn ||
+            targetUserId.isBlank() ||
+            targetUserId == me.userId
+        ) return
+
+        service.execute(
+            DeleteUserRelationCommand(
+                me.userId,
+                targetUserId,
+                RelationType.BLOCKED
+            )
+        )
+
+        EhkoCache.updateActiveUser { user ->
+            if (user.userId == me.userId) {
+                user.without(RelationType.BLOCKED, targetUserId)
+            } else {
+                user
+            }
+        }
+    }
+
+    override suspend fun getBlockedUserIds(): List<String> {
+        val me = EhkoCache.activeUser
+
+        require(me.isSignedIn)
+
+        val relations = service.execute(
+            GetUserRelationsQuery(me.userId)
+        )
+
+        return relations
+            .filter { it.type == RelationType.BLOCKED }
+            .map { it.targetUserId }
+            .distinct()
+    }
+
     override suspend fun hidePostsFrom(targetUserId: String) = set(targetUserId, RelationType.HIDDEN)
+
+    override suspend fun unhidePostsFrom(targetUserId: String) {
+        val me = EhkoCache.activeUser
+
+        if (
+            !me.canInteract ||
+            targetUserId.isBlank() ||
+            targetUserId == me.userId
+        ) return
+
+        service.execute(
+            DeleteUserRelationCommand(
+                me.userId,
+                targetUserId,
+                RelationType.HIDDEN
+            )
+        )
+
+        EhkoCache.updateActiveUser { user ->
+            if (user.userId == me.userId) {
+                user.without(
+                    RelationType.HIDDEN,
+                    targetUserId
+                )
+            } else {
+                user
+            }
+        }
+    }
 
     // Update the cache immediately, redirect, and then confirm with the database.
     private suspend fun set(targetUserId: String, type: RelationType) {

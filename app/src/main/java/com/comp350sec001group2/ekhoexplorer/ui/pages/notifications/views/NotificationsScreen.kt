@@ -114,7 +114,7 @@ fun NotificationsScreenContent(
         // The bottom bar is applied by the app scaffold; the top bar below handles the status bar.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        ) { padding ->
+    ) { padding ->
         LazyColumn(modifier = Modifier.padding(padding).fillMaxSize()) {
 
             // Entry point for reviewing incoming follow requests.

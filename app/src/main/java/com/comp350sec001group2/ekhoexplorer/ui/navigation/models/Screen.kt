@@ -72,6 +72,11 @@ sealed class Screen(
         title = "Settings"
     )
 
+    data object BlockedUsers : Screen(
+        destination = "blocked_users",
+        title = "Blocked accounts"
+    )
+
     data object ThemeSettings: Screen(
         destination = "theme_settings",
         title = "Theme"

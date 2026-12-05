@@ -62,7 +62,8 @@ fun SettingsScreen(
     isSavingAccountPrivacy: Boolean,
     onAccountPrivacyChange: (Boolean) -> Unit,
     accountPrivacyError: String? = null,
-    onAdminDashboard: (() -> Unit)? = null
+    onAdminDashboard: (() -> Unit)? = null,
+    onOpenBlockedUsers: () -> Unit = {}
 ) {
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -179,7 +180,8 @@ fun SettingsScreen(
                 accountPrivate = accountPrivate,
                 isSavingAccountPrivacy = isSavingAccountPrivacy,
                 onAccountPrivacyChange = onAccountPrivacyChange,
-                accountPrivacyError = accountPrivacyError
+                accountPrivacyError = accountPrivacyError,
+                onOpenBlockedUsers = onOpenBlockedUsers
             )
 
             // About the application

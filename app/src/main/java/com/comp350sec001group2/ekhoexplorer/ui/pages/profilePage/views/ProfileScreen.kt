@@ -163,14 +163,13 @@ fun ProfileScreen(
             }
         }
 
-        // Opens comments separately from the post dialog.
         commentsPostId?.let { postId ->
             CommentsSheet(
                 postId = postId,
                 onDismiss = {
                     commentsPostId = null
                     viewModel.refreshUserPosts()
-                }
+                },
             )
         }
     }

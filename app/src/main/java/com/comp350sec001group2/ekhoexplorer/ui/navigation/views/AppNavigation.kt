@@ -1,5 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.navigation.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.BlockedUsersScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.viewmodels.BlockedUsersViewModel
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -302,9 +304,12 @@ private fun AppNavHost(
 
                         Screen.ThemeSettings.destination -> "Theme"
 
+                        Screen.BlockedUsers.destination -> "Blocked accounts"
+
                         else -> null
                     },
                     onBackClick = if (
+                        currentDestination == Screen.BlockedUsers.destination ||
                         currentDestination == Screen.ThemeSettings.destination ||
                         currentDestination == Screen.Settings.destination ||
                         currentDestination == Screen.Species.destination ||
@@ -730,12 +735,39 @@ private fun AppNavHost(
                                 launchSingleTop = true
                             }
                         },
+
                         onRequestUsernameChange = {
                             navController.navigate(Screen.UsernameChange.destination) {
                                 launchSingleTop = true
                             }
                         },
+
+                        onOpenBlockedUsers = {
+                            navController.navigate(Screen.BlockedUsers.destination) {
+                                launchSingleTop = true
+                            }
+                        },
                         onSignOut = onSignOut
+                    )
+                }
+
+                // Displays and manages the signed-in user's blocked accounts.
+                composable(Screen.BlockedUsers.destination) { entry ->
+
+                    val blockedUsersViewModel: BlockedUsersViewModel =
+                        viewModel(
+                            viewModelStoreOwner = entry,
+                            factory = viewModelFactory {
+                                initializer {
+                                    BlockedUsersViewModel(
+                                        container = app.container
+                                    )
+                                }
+                            }
+                        )
+
+                    BlockedUsersScreen(
+                        viewModel = blockedUsersViewModel
                     )
                 }
 
