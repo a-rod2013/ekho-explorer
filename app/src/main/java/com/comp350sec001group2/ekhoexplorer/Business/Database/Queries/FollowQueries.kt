@@ -63,3 +63,20 @@ class GetFollowingIdsQuery(
         }
     }
 }
+
+// Returns the IDs of accounts that follow the specified user.
+class GetFollowerIdsQuery(
+    private val userId: String
+) : FirestoreQuery<List<String>>() {
+
+    override suspend fun run(db: FirestoreContext): List<String> {
+        val snapshot = db.collection(FollowFields.COLLECTION)
+            .whereEqualTo(FollowFields.FOLLOWING_ID, userId)
+            .get(Source.SERVER)
+            .await()
+
+        return snapshot.documents.mapNotNull {
+            it.getString(FollowFields.FOLLOWER_ID)
+        }
+    }
+}

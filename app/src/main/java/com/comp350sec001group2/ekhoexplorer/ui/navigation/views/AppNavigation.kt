@@ -1,5 +1,14 @@
 package com.comp350sec001group2.ekhoexplorer.ui.navigation.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.BlockedUsersScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.settings.viewmodels.BlockedUsersViewModel
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.comp350sec001group2.ekhoexplorer.EkhoApp
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views.FollowListScreen
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListViewModel
 import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminDashboardScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminReportsScreen
 import com.comp350sec001group2.ekhoexplorer.ui.pages.adminPage.views.AdminModerationHistoryScreen
@@ -153,6 +162,8 @@ private fun AppNavHost(
 
     val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
 
+    val app = LocalContext.current.applicationContext as EkhoApp
+
     val profileViewModel: ProfileViewModel = viewModel(
         factory = profileViewModelFactory
     )
@@ -293,9 +304,12 @@ private fun AppNavHost(
 
                         Screen.ThemeSettings.destination -> "Theme"
 
+                        Screen.BlockedUsers.destination -> "Blocked accounts"
+
                         else -> null
                     },
                     onBackClick = if (
+                        currentDestination == Screen.BlockedUsers.destination ||
                         currentDestination == Screen.ThemeSettings.destination ||
                         currentDestination == Screen.Settings.destination ||
                         currentDestination == Screen.Species.destination ||
@@ -662,6 +676,19 @@ private fun AppNavHost(
                                 launchSingleTop = true
                             }
                         },
+                        onOpenFollowList = { username, listType ->
+                            if (activeUser.isSignedIn) {
+                                navController.navigate(
+                                    Screen.FollowList.route(
+                                        activeUser.userId,
+                                        username,
+                                        listType
+                                    )
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
                     )
                 }
 
@@ -708,12 +735,39 @@ private fun AppNavHost(
                                 launchSingleTop = true
                             }
                         },
+
                         onRequestUsernameChange = {
                             navController.navigate(Screen.UsernameChange.destination) {
                                 launchSingleTop = true
                             }
                         },
+
+                        onOpenBlockedUsers = {
+                            navController.navigate(Screen.BlockedUsers.destination) {
+                                launchSingleTop = true
+                            }
+                        },
                         onSignOut = onSignOut
+                    )
+                }
+
+                // Displays and manages the signed-in user's blocked accounts.
+                composable(Screen.BlockedUsers.destination) { entry ->
+
+                    val blockedUsersViewModel: BlockedUsersViewModel =
+                        viewModel(
+                            viewModelStoreOwner = entry,
+                            factory = viewModelFactory {
+                                initializer {
+                                    BlockedUsersViewModel(
+                                        container = app.container
+                                    )
+                                }
+                            }
+                        )
+
+                    BlockedUsersScreen(
+                        viewModel = blockedUsersViewModel
                     )
                 }
 
@@ -729,7 +783,81 @@ private fun AppNavHost(
                     UserProfileScreen(
                         userId = userId,
                         onBack = { navController.popBackStack() },
-                        onOpenSpeciesCards = { navController.navigate(Screen.VisitorJournal.route(userId)) },
+                        onOpenSpeciesCards = {
+                            navController.navigate(Screen.VisitorJournal.route(userId))
+                        },
+                        onOpenFollowList = { username, listType ->
+                            navController.navigate(
+                                Screen.FollowList.route(
+                                    userId,
+                                    username,
+                                    listType
+                                )
+                            ) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+
+                composable(
+                    route = Screen.FollowList.destination,
+                    arguments = listOf(
+                        navArgument("userId") {
+                            type = NavType.StringType
+                        },
+                        navArgument("username") {
+                            type = NavType.StringType
+                        },
+                        navArgument("listType") {
+                            type = NavType.StringType
+                        }
+                    )
+                ) { entry ->
+                    val userId = entry.arguments?.getString("userId").orEmpty()
+                    val username = entry.arguments?.getString("username").orEmpty()
+
+                    val initialTab =
+                        if (entry.arguments?.getString("listType") ==
+                            FollowListType.FOLLOWING.name
+                        ) {
+                            FollowListType.FOLLOWING
+                        } else {
+                            FollowListType.FOLLOWERS
+                        }
+
+                    val followListViewModel: FollowListViewModel = viewModel(
+                        viewModelStoreOwner = entry,
+                        factory = viewModelFactory {
+                            initializer {
+                                FollowListViewModel(
+                                    container = app.container,
+                                    userId = userId,
+                                    initialTab = initialTab
+                                )
+                            }
+                        }
+                    )
+
+                    FollowListScreen(
+                        viewModel = followListViewModel,
+                        username = username,
+                        onBack = {
+                            navController.popBackStack()
+                        },
+                        onOpenUserProfile = { selectedUserId ->
+                            if (selectedUserId == activeUser.userId) {
+                                navController.navigate(Screen.Profile.destination) {
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navController.navigate(
+                                    Screen.UserProfile.route(selectedUserId)
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
                     )
                 }
 

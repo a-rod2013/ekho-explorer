@@ -1,5 +1,10 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
 import androidx.compose.ui.platform.testTag
 import android.util.Log
 import androidx.compose.foundation.Image
@@ -75,6 +80,7 @@ fun UserProfileScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenSpeciesCards: () -> Unit = {},
+    onOpenFollowList: (String, FollowListType) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
@@ -97,8 +103,69 @@ fun UserProfileScreen(
             modifier = modifier,
             canFollow = viewModel.canFollow,
             onToggleFollow = viewModel::toggleFollow,
-            canInteract = activeUser.canInteract
+            canInteract = activeUser.canInteract,
+            onOpenFollowList = { listType ->
+                onOpenFollowList(uiState.username, listType)
+            },
+            canBlock = activeUser.isSignedIn &&
+                activeUser.canInteract &&
+                userId.isNotBlank() &&
+                activeUser.userId != userId &&
+                userId !in activeUser.blockedUserIds,
+
+            isBlocking = viewModel.isBlocking,
+
+            onBlockUser = {
+                viewModel.blockUser(onSuccess = onBack)
+            },
+            canUnhide = activeUser.canInteract &&
+                userId.isNotBlank() &&
+                activeUser.userId != userId &&
+                userId in activeUser.hiddenUserIds &&
+                userId !in activeUser.blockedUserIds,
+
+            isUnhiding = viewModel.isUnhiding,
+            onUnhideUser = viewModel::unhideUserPosts,
         )
+
+        viewModel.blockErrorMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = viewModel::clearBlockError,
+                title = {
+                    Text("Unable to block account")
+                },
+                text = {
+                    Text(message)
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = viewModel::clearBlockError
+                    ) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
+
+        // Displays an error if unhiding the account fails.
+        viewModel.unhideErrorMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = viewModel::clearUnhideError,
+                title = {
+                    Text("Unable to unhide account")
+                },
+                text = {
+                    Text(message)
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = viewModel::clearUnhideError
+                    ) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
 
         selectedPost?.let { selected ->
             val post = uiState.posts.firstOrNull {
@@ -132,7 +199,7 @@ fun UserProfileScreen(
         commentsPostId?.let { postId ->
             CommentsSheet(
                 postId = postId,
-                onDismiss = { commentsPostId = null }
+                onDismiss = { commentsPostId = null },
             )
         }
     }
@@ -149,7 +216,70 @@ fun UserProfileScreenContent(
     canFollow: Boolean = false,
     onToggleFollow: () -> Unit = {},
     canInteract: Boolean = true,
+    onOpenFollowList: (FollowListType) -> Unit = {},
+    canBlock: Boolean = false,
+    isBlocking: Boolean = false,
+    onBlockUser: () -> Unit = {},
+    canUnhide: Boolean = false,
+    isUnhiding: Boolean = false,
+    onUnhideUser: () -> Unit = {},
 ) {
+
+    var showBlockConfirmation by remember {
+        mutableStateOf(false)
+    }
+
+    // Follow lists are only visible to approved followers of private accounts.
+    val canViewFollowLists =
+        canInteract &&
+            !uiState.isLoading &&
+            uiState.username.isNotBlank() &&
+            (!uiState.targetAccountPrivate || uiState.isFollowing == true)
+
+    // Confirms that the viewer intends to block this account.
+    if (showBlockConfirmation) {
+        AlertDialog(
+            onDismissRequest = {
+                showBlockConfirmation = false
+            },
+            title = {
+                Text("Block ${uiState.username}?")
+            },
+            text = {
+                Text(
+                    "Their posts and comments will be hidden. " +
+                        "If you follow this account, you will also " +
+                        "automatically unfollow them. " +
+                        "You can unblock this account at any time " +
+                        "from Settings."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBlockConfirmation = false
+                        onBlockUser()
+                    },
+                    enabled = canBlock && !isBlocking
+                ) {
+                    Text(
+                        text = "Block",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBlockConfirmation = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AppStyle.colors.background,
@@ -169,6 +299,67 @@ fun UserProfileScreenContent(
                             contentDescription = "Back",
                             tint = AppStyle.colors.textPrimary
                         )
+                    }
+                },
+
+                actions = {
+
+                    // Only displays the unhide button for hidden accounts.
+                    if (
+                        (canUnhide || isUnhiding) &&
+                        !uiState.isLoading &&
+                        uiState.username.isNotBlank()
+                    ) {
+                        IconButton(
+                            onClick = onUnhideUser,
+                            enabled = canUnhide &&
+                                !isUnhiding &&
+                                !isBlocking
+                        ) {
+                            if (isUnhiding) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = AppStyle.colors.accent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.VisibilityOff,
+                                    contentDescription = "Unhide posts",
+                                    tint = AppStyle.colors.textPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    // Block button
+                    if (
+                        (canBlock || isBlocking) &&
+                        !uiState.isLoading &&
+                        uiState.username.isNotBlank()
+                    ) {
+                        IconButton(
+                            onClick = {
+                                showBlockConfirmation = true
+                            },
+                            enabled = canBlock &&
+                                !isBlocking &&
+                                !isUnhiding
+                        ) {
+                            if (isBlocking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = AppStyle.colors.accent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Block,
+                                    contentDescription = "Block account",
+                                    tint = AppStyle.colors.textPrimary
+                                )
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -257,12 +448,24 @@ fun UserProfileScreenContent(
                 ) {
                     ProfileStat(
                         count = uiState.followerCount,
-                        label = "Followers"
+                        label = "Followers",
+                        modifier = Modifier.clickable(
+                            enabled = canViewFollowLists,
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWERS)
+                            }
+                        )
                     )
 
                     ProfileStat(
                         count = uiState.followingCount,
-                        label = "Following"
+                        label = "Following",
+                        modifier = Modifier.clickable(
+                            enabled = canViewFollowLists,
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWING)
+                            }
+                        )
                     )
 
                     if (!uiState.journalPrivate) {

@@ -1,6 +1,7 @@
 
 package com.comp350sec001group2.ekhoexplorer.ui.pages.settings.views.components
 
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.AlertDialog
@@ -22,7 +23,8 @@ fun SettingsJournalSection(
     accountPrivate: Boolean,
     isSavingAccountPrivacy: Boolean,
     onAccountPrivacyChange: (Boolean) -> Unit,
-    accountPrivacyError: String? = null
+    accountPrivacyError: String? = null,
+    onOpenBlockedUsers: () -> Unit = {}
 ) {
     var showClearPinsConfirmation by remember {
         mutableStateOf(false)
@@ -63,6 +65,13 @@ fun SettingsJournalSection(
         checked = journal.journalPrivate,
         onCheckedChange = journal.onSetPrivate,
         enabled = !journal.busy
+    )
+
+    // Opens the list of blocked accounts.
+    SettingsItem(
+        title = "Blocked accounts",
+        icon = Icons.Filled.Block,
+        onClick = onOpenBlockedUsers
     )
 
     // Opens the confirmation dialog before clearing saved map pins.
