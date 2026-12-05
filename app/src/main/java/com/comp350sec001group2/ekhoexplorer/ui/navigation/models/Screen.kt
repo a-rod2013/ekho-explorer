@@ -1,5 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.navigation.models
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
+
 sealed class Screen(
     val destination: String,
     val title: String
@@ -81,6 +83,19 @@ sealed class Screen(
         title = "User Profile"
     ) {
         fun route(userId: String) = "userProfile/$userId"
+    }
+
+    // Opened when tapping a user's followers or following count.
+    data object FollowList : Screen(
+        destination = "followList/{userId}/{username}/{listType}",
+        title = "Followers and Following"
+    ) {
+        fun route(
+            userId: String,
+            username: String,
+            listType: FollowListType
+        ): String =
+            "followList/${android.net.Uri.encode(userId)}/${android.net.Uri.encode(username)}/${listType.name}"
     }
 
     data object AdminDashboard : Screen(

@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
 import androidx.compose.ui.platform.testTag
 import android.util.Log
 import androidx.compose.foundation.Image
@@ -75,6 +76,7 @@ fun UserProfileScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenSpeciesCards: () -> Unit = {},
+    onOpenFollowList: (String, FollowListType) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
@@ -97,7 +99,10 @@ fun UserProfileScreen(
             modifier = modifier,
             canFollow = viewModel.canFollow,
             onToggleFollow = viewModel::toggleFollow,
-            canInteract = activeUser.canInteract
+            canInteract = activeUser.canInteract,
+            onOpenFollowList = { listType ->
+                onOpenFollowList(uiState.username, listType)
+            }
         )
 
         selectedPost?.let { selected ->
@@ -149,7 +154,16 @@ fun UserProfileScreenContent(
     canFollow: Boolean = false,
     onToggleFollow: () -> Unit = {},
     canInteract: Boolean = true,
+    onOpenFollowList: (FollowListType) -> Unit = {},
 ) {
+
+    // Follow lists are only visible to approved followers of private accounts.
+    val canViewFollowLists =
+        canInteract &&
+            !uiState.isLoading &&
+            uiState.username.isNotBlank() &&
+            (!uiState.targetAccountPrivate || uiState.isFollowing == true)
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AppStyle.colors.background,
@@ -257,12 +271,24 @@ fun UserProfileScreenContent(
                 ) {
                     ProfileStat(
                         count = uiState.followerCount,
-                        label = "Followers"
+                        label = "Followers",
+                        modifier = Modifier.clickable(
+                            enabled = canViewFollowLists,
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWERS)
+                            }
+                        )
                     )
 
                     ProfileStat(
                         count = uiState.followingCount,
-                        label = "Following"
+                        label = "Following",
+                        modifier = Modifier.clickable(
+                            enabled = canViewFollowLists,
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWING)
+                            }
+                        )
                     )
 
                     if (!uiState.journalPrivate) {
