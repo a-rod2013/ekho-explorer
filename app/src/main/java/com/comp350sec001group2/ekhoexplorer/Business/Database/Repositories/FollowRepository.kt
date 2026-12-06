@@ -5,8 +5,10 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowi
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreService
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.SetFollowCommand
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Commands.SetFollowPostNotificationsCommand
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.FollowRequest
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.NotificationType
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowPostNotificationsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowRequestEventIdQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowStatsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetIncomingFollowRequestsQuery
@@ -197,6 +199,42 @@ class FollowRepository(
 
         return service.execute(
             GetFollowingIdsQuery(me.userId)
+        )
+    }
+
+    suspend fun getPostNotificationsEnabled(
+        targetUserId: String,
+    ): Boolean? {
+        val me = EhkoCache.activeUser
+
+        require(me.isSignedIn)
+        require(targetUserId.isNotBlank())
+        require(me.userId != targetUserId)
+
+        return service.execute(
+            GetFollowPostNotificationsQuery(
+                followerId = me.userId,
+                followingId = targetUserId,
+            ),
+        )
+    }
+
+    suspend fun setPostNotificationsEnabled(
+        targetUserId: String,
+        enabled: Boolean,
+    ) {
+        val me = EhkoCache.activeUser
+
+        require(me.isSignedIn)
+        require(targetUserId.isNotBlank())
+        require(me.userId != targetUserId)
+
+        service.execute(
+            SetFollowPostNotificationsCommand(
+                followerId = me.userId,
+                followingId = targetUserId,
+                enabled = enabled,
+            ),
         )
     }
 

@@ -204,6 +204,7 @@ private fun NotificationType.message(): String = when (this) {
     NotificationType.POST_REMOVED -> "removed your post"
     NotificationType.PHOTO_REMOVED -> "removed a photo from your post"
     NotificationType.FOLLOW -> "started following you"
+    NotificationType.FOLLOWED_POST -> "published a feed post"
     NotificationType.FOLLOW_REQUEST -> "requested to follow you"
     NotificationType.FOLLOW_REQUEST_ACCEPTED -> "accepted your follow request"
 }

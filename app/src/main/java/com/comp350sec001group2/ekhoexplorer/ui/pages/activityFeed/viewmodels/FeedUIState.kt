@@ -14,5 +14,7 @@ data class FeedUIState(
     val currentUserName: String = "",
     val isLoading: Boolean = true,
     val hasHiddenUsers: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
 )
 
