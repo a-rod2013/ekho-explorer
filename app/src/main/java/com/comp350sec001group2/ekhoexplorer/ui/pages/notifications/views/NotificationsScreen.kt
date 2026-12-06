@@ -93,6 +93,12 @@ fun NotificationsScreen(
         NotificationPostSheet(
             postId = postId,
             onDismiss = { openPostId = null },
+            onUserClick = { userId ->
+                if (userId.isNotBlank()) {
+                    openPostId = null
+                    onOpenUserProfile(userId)
+                }
+            },
         )
     }
 }

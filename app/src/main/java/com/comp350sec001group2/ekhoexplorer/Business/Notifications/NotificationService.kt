@@ -9,6 +9,9 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreService
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.NotificationFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.NotificationType
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPostAuthorQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Pager
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowerIdsPageQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPostQuery
 
 /**
  * The one way to notify someone. Call it after the action that causes the notification succeeded.
@@ -61,6 +64,65 @@ class NotificationService(private val service: FirestoreService) {
         }
     }
 
+    /**
+     * Notifies approved followers after a feed post has been committed.
+     * Delivery is best effort, matching the existing notification service.
+     */
+    suspend fun notifyFollowersOfPost(
+        postId: String,
+        authorId: String,
+    ) {
+        val actor = EhkoCache.activeUser
+        if (!actor.isSignedIn || actor.userId != authorId) return
+
+        try {
+            val post = service.execute(GetPostQuery(postId)) ?: return
+            if (post.userId != authorId) return
+
+            val followers = Pager { cursor ->
+                service.execute(
+                    GetFollowerIdsPageQuery(
+                        authorId = authorId,
+                        after = cursor,
+                    ),
+                )
+            }
+
+            while (followers.hasMore) {
+                val activeUser = EhkoCache.activeUser
+                if (!activeUser.isSignedIn ||
+                    activeUser.userId != authorId
+                ) return
+
+                val recipients = followers.loadNext()
+
+                for (recipientId in recipients) {
+                    val currentUser = EhkoCache.activeUser
+                    if (!currentUser.isSignedIn ||
+                        currentUser.userId != authorId
+                    ) return
+
+                    if (recipientId.isBlank() ||
+                        recipientId == authorId
+                    ) continue
+
+                    send(
+                        type = NotificationType.FOLLOWED_POST,
+                        postId = postId,
+                        preview = post.caption,
+                        recipientId = recipientId,
+                    )
+                }
+            }
+        } catch (e: FirestoreException) {
+            Log.w(
+                TAG,
+                "Could not finish follower notifications for post $postId",
+                e,
+            )
+        }
+    }
+
     /** Takes back a notification, i.e. because the like that caused it was removed. */
     suspend fun retract(
         type: NotificationType,
@@ -106,6 +168,8 @@ class NotificationService(private val service: FirestoreService) {
         }
 
         val base = when (type) {
+            NotificationType.FOLLOWED_POST ->
+                NotificationFields.followedPostId(postId, actorId)
             NotificationType.POST_REMOVED,
             NotificationType.PHOTO_REMOVED ->
                 error("Moderation notifications require a moderation transaction")

@@ -46,7 +46,7 @@ fun PostHeaderRow(
 ) {
     val d = AppStyle.dimens
     val context = LocalContext.current
-    val app = context.applicationContext as EkhoApp
+    val app = context.applicationContext as? EkhoApp
 
     // Retrieve the current profile picture belonging to the post author.
     val avatarBitmap by produceState<Bitmap?>(
@@ -55,9 +55,9 @@ fun PostHeaderRow(
     ) {
         value = null
 
-        if (userId.isNotBlank()) {
+        if (app != null && userId.isNotBlank()) {
             value = try {
-                val avatar = app.container.getUserAvatar(userId)
+                val avatar = app?.container?.getUserAvatar(userId)
 
                 avatar?.let {
                     withContext(Dispatchers.Default) {

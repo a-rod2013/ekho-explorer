@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 fun NotificationPostSheet(
     postId: String,
     onDismiss: () -> Unit,
+    onUserClick: (String) -> Unit = {},
 ) {
     val app = LocalContext.current.applicationContext as EkhoApp
 
@@ -126,11 +127,13 @@ fun NotificationPostSheet(
                             onReply = comments::onReply,
                             onCancelReply = comments::onCancelReply,
                             onDraftChanged = comments::onDraftChanged,
+                            onUserClick = onUserClick,
                             modifier = Modifier.fillMaxSize(),
                             headerContent = {
                                 PostCard(
                                     post = post,
                                     onVote = details::onVote,
+                                    onUserClick = onUserClick,
                                     showMenu = false,
                                     onOpenComments = {
                                         // Comments are directly below this post.

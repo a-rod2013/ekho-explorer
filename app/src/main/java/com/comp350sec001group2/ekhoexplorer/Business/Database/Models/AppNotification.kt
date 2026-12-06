@@ -32,6 +32,8 @@ enum class NotificationType {
 
     /** Someone accepted the user's follow request. */
     FOLLOW_REQUEST_ACCEPTED,
+    /** A contributor the recipient follows published a feed post. */
+    FOLLOWED_POST,
 }
 
 
@@ -79,6 +81,8 @@ object NotificationFields {
     fun commentReplyId(commentId: String) = "reply_$commentId"
     fun followId(actorId: String) = "follow_$actorId"
     fun followRequestId(actorId: String) = "followrequest_$actorId"
+    fun followedPostId(postId: String, actorId: String) =
+        "followedpost_${postId}_$actorId"
 
 
     /** Avoid ambiguous combined IDs. */

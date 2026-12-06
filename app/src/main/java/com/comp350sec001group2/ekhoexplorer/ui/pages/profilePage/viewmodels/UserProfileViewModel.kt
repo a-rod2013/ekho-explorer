@@ -161,6 +161,14 @@ class UserProfileViewModel(
                 null
             }
 
+            val postNotificationsEnabled = if (following == true) {
+                container.followRepository.getPostNotificationsEnabled(
+                    targetUserId,
+                )
+            } else {
+                false
+            }
+
             // Retrieve the original event ID of the pending request.
             val pendingEventId = if (canFollow && following == false) {
                 container.followRepository.getPendingFollowRequestEventId(
@@ -175,7 +183,9 @@ class UserProfileViewModel(
                 isFollowing = following,
                 isFollowRequestPending =
                     if (canFollow) pendingEventId != null else null,
-                pendingFollowRequestEventId = pendingEventId
+                pendingFollowRequestEventId = pendingEventId,
+                postNotificationsEnabled = postNotificationsEnabled,
+                postNotificationsErrorMessage = null,
             )
 
             val stats = container.followRepository.getStats(targetUserId)
@@ -298,6 +308,7 @@ class UserProfileViewModel(
     fun toggleFollow() {
         if (!canFollow ||
             uiState.isUpdatingFollow ||
+            uiState.isSavingPostNotifications ||
             uiState.isLoading
         ) return
 
@@ -416,6 +427,63 @@ class UserProfileViewModel(
             } finally {
                 uiState = uiState.copy(
                     isUpdatingFollow = false
+                )
+            }
+        }
+    }
+
+    fun setPostNotificationsEnabled(enabled: Boolean) {
+        if (!canFollow ||
+            uiState.isFollowing != true ||
+            uiState.isUpdatingFollow ||
+            uiState.isSavingPostNotifications ||
+            uiState.isLoading
+        ) return
+
+        val previous = uiState.postNotificationsEnabled ?: return
+        if (enabled == previous) return
+
+        val viewerId = EhkoCache.activeUser.userId
+
+        uiState = uiState.copy(
+            isSavingPostNotifications = true,
+            postNotificationsErrorMessage = null,
+        )
+
+        viewModelScope.launch {
+            try {
+                if (EhkoCache.activeUser.userId != viewerId) {
+                    return@launch
+                }
+
+                container.followRepository.setPostNotificationsEnabled(
+                    targetUserId = targetUserId,
+                    enabled = enabled,
+                )
+
+                if (EhkoCache.activeUser.userId == viewerId) {
+                    uiState = uiState.copy(
+                        postNotificationsEnabled = enabled,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(
+                    "UserProfileViewModel",
+                    "Could not update post notifications",
+                    e,
+                )
+
+                if (EhkoCache.activeUser.userId == viewerId) {
+                    uiState = uiState.copy(
+                        postNotificationsErrorMessage =
+                            "Could not save notification preference. Please try again.",
+                    )
+                }
+            } finally {
+                uiState = uiState.copy(
+                    isSavingPostNotifications = false,
                 )
             }
         }

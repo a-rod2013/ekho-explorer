@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asImageBitmap
@@ -15,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,7 +64,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 /** Bottom sheet listing a post's comments, with votes and a box to add one. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CommentsSheet(postId: String, onDismiss: () -> Unit) {
+fun CommentsSheet(postId: String, onDismiss: () -> Unit, onUserClick: ((String) -> Unit)? = null) {
     val viewModel: CommentsViewModel = viewModel(
         key = "comments_$postId",
         factory = commentsViewModelFactory(postId),
@@ -84,6 +84,7 @@ fun CommentsSheet(postId: String, onDismiss: () -> Unit) {
             onReply = viewModel::onReply,
             onCancelReply = viewModel::onCancelReply,
             onDraftChanged = viewModel::onDraftChanged,
+            onUserClick = onUserClick,
             modifier = Modifier.fillMaxHeight(SHEET_HEIGHT_FRACTION),
         )
     }
@@ -101,6 +102,7 @@ fun CommentsContent(
     onCancelReply: () -> Unit,
     onDraftChanged: (String)  -> Unit,
     modifier: Modifier = Modifier,
+    onUserClick: ((String) -> Unit)? = null,
     headerContent: (@Composable () -> Unit)? = null,
 ) {
     val d = AppStyle.dimens
@@ -177,6 +179,7 @@ fun CommentsContent(
                         onVote = { vote -> onVote(comment.id, vote) },
                         onReply = { onReply(comment) },
                         replyEnabled = !uiState.isSending,
+                        onUserClick = onUserClick,
                     )
                 }
             }
@@ -270,6 +273,7 @@ private fun CommentRow(comment: Comment,
                        onVote: (Vote) -> Unit,
                        onReply: () -> Unit,
                        replyEnabled: Boolean,
+                       onUserClick: ((String) -> Unit)?,
                        modifier: Modifier = Modifier
 ) {
 
@@ -314,7 +318,14 @@ private fun CommentRow(comment: Comment,
             modifier = Modifier
                 .size(d.avatar)
                 .clip(CircleShape)
-                .background(AppStyle.colors.surface),
+                .background(AppStyle.colors.surface)
+                .clickable(
+                    enabled = onUserClick != null && comment.userId.isNotBlank(),
+                    onClickLabel = "Open ${comment.username}'s profile",
+                    onClick = {
+                        onUserClick?.invoke(comment.userId)
+                    },
+                ),
             contentAlignment = Alignment.Center
         ) {
             when {
@@ -348,7 +359,18 @@ private fun CommentRow(comment: Comment,
         }
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = comment.username, style = AppStyle.type.username, color = AppStyle.colors.textPrimary)
+            Text(
+                text = comment.username,
+                style = AppStyle.type.username,
+                color = AppStyle.colors.textPrimary,
+                modifier = Modifier.clickable(
+                    enabled = onUserClick != null && comment.userId.isNotBlank(),
+                    onClickLabel = "Open ${comment.username}'s profile",
+                    onClick = {
+                        onUserClick?.invoke(comment.userId)
+                    },
+                ),
+            )
             Text(text = comment.text, style = AppStyle.type.caption, color = AppStyle.colors.textPrimary)
             VoteBar(
                 upCount = comment.upCount,
