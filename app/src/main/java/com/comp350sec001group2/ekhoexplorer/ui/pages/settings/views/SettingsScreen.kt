@@ -62,7 +62,8 @@ fun SettingsScreen(
     isSavingAccountPrivacy: Boolean,
     onAccountPrivacyChange: (Boolean) -> Unit,
     accountPrivacyError: String? = null,
-    onAdminDashboard: (() -> Unit)? = null
+    onAdminDashboard: (() -> Unit)? = null,
+    onOpenBlockedUsers: () -> Unit = {}
 ) {
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -130,6 +131,14 @@ fun SettingsScreen(
                 }
             }
 
+            if (onAdminDashboard != null) {
+                SettingsItem(
+                    title = "Admin dashboard",
+                    icon = Icons.Filled.AccountCircle,
+                    onClick = onAdminDashboard
+                )
+            }
+
             SettingsItem(
                 title = "Change password",
                 icon = Icons.Filled.Lock,
@@ -153,13 +162,6 @@ fun SettingsScreen(
                 checked = notificationEnabled,
                 onCheckedChange = onNotificationEnabledChange
             )
-            if (onAdminDashboard != null) {
-                SettingsItem(
-                    title = "Admin dashboard",
-                    icon = Icons.Filled.AccountCircle,
-                    onClick = onAdminDashboard
-                )
-            }
 
             // Appearance preferences
             HorizontalDivider(color = colors.divider)
@@ -178,7 +180,8 @@ fun SettingsScreen(
                 accountPrivate = accountPrivate,
                 isSavingAccountPrivacy = isSavingAccountPrivacy,
                 onAccountPrivacyChange = onAccountPrivacyChange,
-                accountPrivacyError = accountPrivacyError
+                accountPrivacyError = accountPrivacyError,
+                onOpenBlockedUsers = onOpenBlockedUsers
             )
 
             // About the application

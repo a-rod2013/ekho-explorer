@@ -34,6 +34,18 @@ class UserProfileViewModel(
     var uiState by mutableStateOf(ProfileUiState())
         private set
 
+    var isBlocking by mutableStateOf(false)
+        private set
+
+    var blockErrorMessage by mutableStateOf<String?>(null)
+        private set
+
+    var isUnhiding by mutableStateOf(false)
+        private set
+
+    var unhideErrorMessage by mutableStateOf<String?>(null)
+        private set
+
     val canFollow: Boolean
         get() = EhkoCache.activeUser.isSignedIn &&
             EhkoCache.activeUser.userId != targetUserId
@@ -197,6 +209,100 @@ class UserProfileViewModel(
                 followErrorMessage = "Could not load follow information."
             )
         }
+    }
+
+    // Blocks the account whose profile is currently being viewed.
+    fun blockUser(onSuccess: () -> Unit) {
+        val me = EhkoCache.activeUser
+
+        if (
+            !me.isSignedIn ||
+            !me.canInteract ||
+            targetUserId.isBlank() ||
+            targetUserId == me.userId ||
+            targetUserId in me.blockedUserIds ||
+            isBlocking ||
+            isUnhiding
+        ) return
+
+        isBlocking = true
+        blockErrorMessage = null
+
+        viewModelScope.launch {
+            try {
+                container.userRelationsRepository.block(targetUserId)
+
+                if (EhkoCache.activeUser.userId == me.userId) {
+                    onSuccess()
+                }
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+                Log.w(
+                    "UserProfileViewModel",
+                    "Could not block account",
+                    e
+                )
+
+                blockErrorMessage = "Could not block this account."
+
+            } finally {
+                isBlocking = false
+            }
+        }
+    }
+
+    // Clears an error after it has been dismissed.
+    fun clearBlockError() {
+        blockErrorMessage = null
+    }
+
+    // Restores the target account's posts to the feed.
+    fun unhideUserPosts() {
+        val me = EhkoCache.activeUser
+
+        if (
+            !me.canInteract ||
+            targetUserId.isBlank() ||
+            targetUserId == me.userId ||
+            targetUserId !in me.hiddenUserIds ||
+            targetUserId in me.blockedUserIds ||
+            isUnhiding ||
+            isBlocking
+        ) return
+
+        isUnhiding = true
+        unhideErrorMessage = null
+
+        viewModelScope.launch {
+            try {
+                container.userRelationsRepository
+                    .unhidePostsFrom(targetUserId)
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+                Log.w(
+                    "UserProfileViewModel",
+                    "Could not unhide account posts",
+                    e
+                )
+
+                unhideErrorMessage =
+                    "Could not unhide this account's posts."
+
+            } finally {
+                isUnhiding = false
+            }
+        }
+    }
+
+    // Clears an error after it has been dismissed.
+    fun clearUnhideError() {
+        unhideErrorMessage = null
     }
 
     fun toggleFollow() {

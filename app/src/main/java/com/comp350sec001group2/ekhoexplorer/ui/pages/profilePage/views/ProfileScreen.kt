@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
 import androidx.compose.ui.platform.testTag
 import com.comp350sec001group2.ekhoexplorer.ui.components.AccountMenu
 import android.util.Log
@@ -52,6 +53,7 @@ fun ProfileScreen(
     onSignOut: () -> Unit = {},
     onChangePassword: (() -> Unit)? = null,
     onRequestUsernameChange: (() -> Unit)? = null,
+    onOpenFollowList: (String, FollowListType) -> Unit = { _, _ -> },
     viewModel: ProfileViewModel = viewModel(
         factory = profileViewModelFactory
     )
@@ -117,7 +119,10 @@ fun ProfileScreen(
 
             onSignOut = onSignOut,
             onChangePassword = onChangePassword,
-            onRequestUsernameChange = onRequestUsernameChange
+            onRequestUsernameChange = onRequestUsernameChange,
+            onOpenFollowList = { listType ->
+                onOpenFollowList(uiState.username, listType)
+            }
         )
 
         // Displays the selected post in a dialog.
@@ -158,14 +163,13 @@ fun ProfileScreen(
             }
         }
 
-        // Opens comments separately from the post dialog.
         commentsPostId?.let { postId ->
             CommentsSheet(
                 postId = postId,
                 onDismiss = {
                     commentsPostId = null
                     viewModel.refreshUserPosts()
-                }
+                },
             )
         }
     }
@@ -182,7 +186,8 @@ fun ProfileScreenContent(
     onAvatarClick: () -> Unit = {},
     onSignOut: (() -> Unit)? = null,
     onChangePassword: (() -> Unit)? = null,
-    onRequestUsernameChange: (() -> Unit)? = null
+    onRequestUsernameChange: (() -> Unit)? = null,
+    onOpenFollowList: (FollowListType) -> Unit = {}
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -311,12 +316,26 @@ fun ProfileScreenContent(
                 ) {
                     ProfileStat(
                         count = uiState.followerCount,
-                        label = "Followers"
+                        label = "Followers",
+                        modifier = Modifier.clickable(
+                            enabled = !uiState.isLoading &&
+                                uiState.username.isNotBlank(),
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWERS)
+                            }
+                        )
                     )
 
                     ProfileStat(
                         count = uiState.followingCount,
-                        label = "Following"
+                        label = "Following",
+                        modifier = Modifier.clickable(
+                            enabled = !uiState.isLoading &&
+                                uiState.username.isNotBlank(),
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWING)
+                            }
+                        )
                     )
 
                     uiState.verifiedSpecies?.let { verified ->

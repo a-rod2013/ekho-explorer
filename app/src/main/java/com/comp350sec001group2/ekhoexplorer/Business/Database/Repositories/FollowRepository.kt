@@ -1,6 +1,7 @@
 
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories
 
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowerIdsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingIdsQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreService
@@ -202,6 +203,23 @@ class FollowRepository(
         )
     }
 
+    // Returns the IDs of accounts that follow the specified user.
+    suspend fun getFollowerIds(userId: String): List<String> {
+        require(EhkoCache.activeUser.isSignedIn)
+        require(userId.isNotBlank())
+
+        return service.execute(
+            GetFollowerIdsQuery(userId)
+        )
+    }
+
+    // Returns the IDs of accounts the specified user follows.
+    suspend fun getFollowingIds(userId: String): List<String> {
+        require(EhkoCache.activeUser.isSignedIn)
+        require(userId.isNotBlank())
+
+        return service.execute(
+            GetFollowingIdsQuery(userId)
     suspend fun getPostNotificationsEnabled(
         targetUserId: String,
     ): Boolean? {
