@@ -15,6 +15,7 @@ data class UserProfile(
     val isFlagged: Boolean = false,
     val lastStatusActionId: String? = null,
     val isPrivate: Boolean = false,
+    val privacySyncPending: Boolean = false,
 ) {
     val effectiveAccountStatus: String
         get() = if (
@@ -35,6 +36,7 @@ object UserProfileFields {
     const val ACCOUNT_STATUS = "accountStatus"
     const val SUSPENDED_UNTIL = "suspendedUntil"
     const val IS_PRIVATE = "isPrivate"
+    const val PRIVACY_SYNC_PENDING = "privacySyncPending"
 }
 
 object UserProfileMapper : DocumentReader<UserProfile> {
@@ -48,5 +50,6 @@ object UserProfileMapper : DocumentReader<UserProfile> {
         suspendedUntil = doc.dateOrNull(UserProfileFields.SUSPENDED_UNTIL),
         lastStatusActionId = doc.stringOrNull("lastStatusActionId"),
         isPrivate = doc.booleanOrNull(UserProfileFields.IS_PRIVATE) ?: false,
+        privacySyncPending = doc.booleanOrNull(UserProfileFields.PRIVACY_SYNC_PENDING) ?: false,
     )
 }

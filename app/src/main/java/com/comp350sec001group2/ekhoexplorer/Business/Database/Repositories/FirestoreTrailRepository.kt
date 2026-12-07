@@ -20,6 +20,7 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetTrailPh
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetTrailQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetTrailViewerStateQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetVisibleTrailsQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetTrailAccessQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.DeleteTrailReviewTransaction
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.HeartTrailReviewTransaction
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Transactions.PromoteReviewPhotoTransaction
@@ -48,7 +49,14 @@ class FirestoreTrailRepository(
     private val user get() = EhkoCache.activeUser
 
     override suspend fun refresh() {
-        state.value = service.execute(GetVisibleTrailsQuery(user.userId, user.following, user.isAdmin))
+        val viewer = user
+        if (!viewer.isSignedIn) return
+        val access = service.execute(GetTrailAccessQuery(viewer.userId))
+        val trails = service.execute(GetVisibleTrailsQuery(viewer.userId, access.following, viewer.isAdmin))
+        EhkoCache.updateActiveUser { current ->
+            if (current.userId == viewer.userId) current.copy(following = access.following) else current
+        }
+        if (user.userId == viewer.userId) state.value = trails
     }
 
     override suspend fun create(

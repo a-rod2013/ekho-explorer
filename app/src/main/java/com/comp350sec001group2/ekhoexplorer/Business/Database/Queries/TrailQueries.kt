@@ -9,7 +9,6 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PhotoFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PostPhoto
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PostPhotoMapper
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PresenceReader
-import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.TrailAccessMapper
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.TrailReview
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.TrailReviewFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.TrailReviewHeartFields
@@ -19,14 +18,18 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.TrailFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.TrailMapper
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfileFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.PageCursor
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfileMapper
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.Trail
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailAccess
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailLimits
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailViewerState
 import com.comp350sec001group2.ekhoexplorer.Business.Trails.TrailVisibility
 import com.google.firebase.firestore.Query
+import kotlinx.coroutines.tasks.await
+import com.comp350sec001group2.ekhoexplorer.Business.Database.readSafely
 
-internal const val MAX_IN_VALUES = 30
+// One rule lookup per followed author, with headroom for the admin check.
+private const val MAX_IN_VALUES = 8
 
 fun chunkFollowing(following: Set<String>): List<List<String>> = following.toList().chunked(MAX_IN_VALUES)
 
@@ -39,21 +42,30 @@ class GetVisibleTrailsQuery(
     private val perQueryLimit: Int = TrailLimits.PER_QUERY_LIMIT,
 ) : FirestoreQuery<List<Trail>>() {
 
+    private suspend fun loadTrails(query: Query): List<Trail> = buildList {
+        val paged = query.limit(perQueryLimit.toLong())
+        var next = paged
+        while (true) {
+            val documents = next.get().await().documents
+            addAll(documents.mapNotNull { LenientTrailMapper.readSafely(it) })
+            if (documents.size < perQueryLimit) break
+            next = paged.startAfter(documents.last())
+        }
+    }
+
     override suspend fun run(db: FirestoreContext): List<Trail> {
         val trails = db.collection(TrailFields.COLLECTION)
-        if (isAdmin) return db.getDocuments(trails, perQueryLimit, LenientTrailMapper).filterNotNull()
+        if (isAdmin) return loadTrails(trails)
 
         val results = mutableListOf<List<Trail>>()
-        results += db.getDocuments(trails.whereEqualTo(TrailFields.VISIBILITY, TrailVisibility.PUBLIC.key), perQueryLimit, LenientTrailMapper).filterNotNull()
+        results += loadTrails(trails.whereEqualTo(TrailFields.VISIBILITY, TrailVisibility.PUBLIC.key))
         if (userId.isNotEmpty()) {
-            results += db.getDocuments(trails.whereEqualTo(TrailFields.OWNER_ID, userId), perQueryLimit, LenientTrailMapper).filterNotNull()
+            results += loadTrails(trails.whereEqualTo(TrailFields.OWNER_ID, userId))
         }
         for (group in chunkFollowing(following)) {
-            results += db.getDocuments(
+            results += loadTrails(
                 trails.whereEqualTo(TrailFields.VISIBILITY, TrailVisibility.FRIENDS.key).whereIn(TrailFields.OWNER_ID, group),
-                perQueryLimit,
-                LenientTrailMapper,
-            ).filterNotNull()
+            )
         }
         return mergeTrails(*results.toTypedArray())
     }
@@ -96,10 +108,19 @@ class GetTrailReviewsPageQuery(
             .orderBy(TrailReviewFields.HEART_COUNT, Query.Direction.DESCENDING)
 }
 
-/** Admin status and the following list from the users document. */
+/** Read the same follow relationship documents that authorize friends-only trails. */
 class GetTrailAccessQuery(private val userId: String) : FirestoreQuery<TrailAccess>() {
-    override suspend fun run(db: FirestoreContext): TrailAccess =
-        db.getDocument(db.document(UserProfileFields.COLLECTION, userId), TrailAccessMapper) ?: TrailAccess.None
+    override suspend fun run(db: FirestoreContext): TrailAccess {
+        val profile = db.getDocument(db.document(UserProfileFields.COLLECTION, userId), UserProfileMapper)
+        val following = mutableSetOf<String>()
+        var cursor: PageCursor? = null
+        do {
+            val page = GetFollowingIdsPageQuery(userId, after = cursor).run(db)
+            following.addAll(page.items)
+            cursor = page.nextCursor
+        } while (cursor != null)
+        return TrailAccess(isAdmin = profile?.permission == "admin", following = following)
+    }
 }
 
 /** This user's own review of one trail, and which reviews they have liked. */

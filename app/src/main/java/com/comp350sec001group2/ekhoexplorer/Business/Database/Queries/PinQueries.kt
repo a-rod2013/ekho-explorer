@@ -1,5 +1,6 @@
 package com.comp350sec001group2.ekhoexplorer.Business.Database.Queries
 
+import com.google.firebase.Timestamp
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreContext
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.JournalObservationFields
@@ -21,7 +22,8 @@ class GetPublicPinsInAreaQuery(private val cells: Set<String>, private val limit
         return db.getDocuments(
             db.collection(PinFields.COLLECTION)
                 .whereEqualTo(PinFields.VISIBILITY, JournalObservationFields.PUBLIC)
-                .whereIn(PinFields.GEOHASH, cells.toList()),
+                .whereIn(PinFields.GEOHASH, cells.toList())
+                .whereGreaterThan(PinFields.EXPIRES_AT, Timestamp.now()),
             limit,
             MapPinMapper,
         )

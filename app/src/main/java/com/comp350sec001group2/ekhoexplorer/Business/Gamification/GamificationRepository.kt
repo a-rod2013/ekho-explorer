@@ -24,15 +24,21 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.tasks.await
 
 class GamificationRepository(private val service: FirestoreService) {
-    // Read the existing wallets so claims and slot spins need no extra writes.
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeLeaderboard(userId: String): Flow<List<TokenLeader>> = flow {
         require(userId.isNotBlank())
         val observations = service.execute(JournalObservationSource(userId))
         val firestore = observations.firestore
-        val query = firestore.collection("gamification")
+        val query = firestore.collection("tokenLeaderboard")
             .orderBy("balance", Query.Direction.DESCENDING)
             .limit(10)
+
+        val wallet = firestore.collection("gamification").document(userId)
+        firestore.runTransaction { tx ->
+            tx.get(wallet).getLong("balance")?.let { balance ->
+                tx.set(firestore.collection("tokenLeaderboard").document(userId), mapOf("balance" to balance))
+            }
+        }.await()
 
         emitAll(query.observeLeaderboardWallets().distinctUntilChanged().mapLatest { wallets ->
             coroutineScope {
@@ -119,6 +125,8 @@ class GamificationRepository(private val service: FirestoreService) {
             tx.set(wallet, mapOf("balance" to balance + TOKENS_PER_OBSERVATION,
                 "lastObservationId" to observation.id, "updatedAt" to FieldValue.serverTimestamp()),
                 SetOptions.merge())
+            tx.set(wallet.firestore.collection("tokenLeaderboard").document(wallet.id),
+                mapOf("balance" to balance + TOKENS_PER_OBSERVATION))
             TOKENS_PER_OBSERVATION
         }.await()
     }

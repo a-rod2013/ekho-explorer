@@ -41,6 +41,8 @@ internal suspend fun settleSlotSpin(
             "lastSpinId" to spinId,
             "updatedAt" to FieldValue.serverTimestamp(),
         ))
+        tx.set(wallet.firestore.collection("tokenLeaderboard").document(wallet.id),
+            mapOf("balance" to remaining + candidate.payout))
         candidate
     }.await()
 }

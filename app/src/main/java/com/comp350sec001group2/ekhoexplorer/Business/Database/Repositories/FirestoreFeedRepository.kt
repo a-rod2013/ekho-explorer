@@ -18,7 +18,8 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Vote
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Poll
 import com.comp350sec001group2.ekhoexplorer.Business.Database.PageCursor
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Pager
-import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetActiveFeedPollsPageQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetRecentVerificationPostsPageQuery
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetPollQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedPageQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFeedVotesQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Queries.GetFollowingFeedPageQuery
@@ -196,41 +197,27 @@ class FirestoreFeedRepository(
 
         val queryTime = clock()
 
-        val pollPager = Pager { cursor ->
-            service.execute(
-                GetActiveFeedPollsPageQuery(
-                    nowMillis = queryTime,
-                    after = cursor,
-                ),
-            )
+        val candidatePosts = mutableListOf<Post>()
+        val audiences = listOf(emptyList<String>()) + (followingIds + userId).sorted().chunked(FOLLOWING_AUTHOR_BATCH_SIZE)
+        for (authors in audiences) {
+            val pager = Pager { cursor ->
+                service.execute(
+                    GetRecentVerificationPostsPageQuery(queryTime - PollRules.DURATION_MILLIS, authors, cursor),
+                )
+            }
+            try {
+                while (pager.hasMore) candidatePosts.addAll(pager.loadNext())
+            } catch (e: FirestoreException) {
+                if (e.kind != FirestoreErrorKind.PERMISSION_DENIED || authors.isEmpty()) throw e
+            }
         }
 
         val candidatePolls = mutableListOf<Poll>()
-
-        while (pollPager.hasMore) {
-            candidatePolls.addAll(pollPager.loadNext())
-        }
-
-        val candidatePosts = mutableListOf<Post>()
-
-// Let Firebase authorize each poll post independently.
-// An inaccessible poll post must not prevent other posts from loading.
-        for (postId in candidatePolls.map { it.id }.distinct()) {
+        for (pollId in candidatePosts.filter { it.isVerification }.map { it.pollId }.distinct()) {
             try {
-                val post = service.execute(GetPostQuery(postId))
-
-                if (post != null) {
-                    candidatePosts.add(post)
-                }
+                service.execute(GetPollQuery(pollId))?.let(candidatePolls::add)
             } catch (e: FirestoreException) {
-                if (e.kind != FirestoreErrorKind.PERMISSION_DENIED) {
-                    throw e
-                }
-
-                android.util.Log.w(
-                    "FeedPaging",
-                    "Skipping poll post without read access: $postId",
-                )
+                if (e.kind != FirestoreErrorKind.PERMISSION_DENIED) throw e
             }
         }
 

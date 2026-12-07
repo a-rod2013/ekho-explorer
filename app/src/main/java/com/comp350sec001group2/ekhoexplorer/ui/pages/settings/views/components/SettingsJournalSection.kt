@@ -24,6 +24,7 @@ fun SettingsJournalSection(
     isSavingAccountPrivacy: Boolean,
     onAccountPrivacyChange: (Boolean) -> Unit,
     accountPrivacyError: String? = null,
+    onRetryAccountPrivacy: (() -> Unit)? = null,
     onOpenBlockedUsers: () -> Unit = {}
 ) {
     var showClearPinsConfirmation by remember {
@@ -56,6 +57,12 @@ fun SettingsJournalSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error
         )
+    }
+
+    if (onRetryAccountPrivacy != null && accountPrivacyError != null) {
+        TextButton(onClick = onRetryAccountPrivacy, enabled = !isSavingAccountPrivacy) {
+            Text("Retry privacy update")
+        }
     }
 
     // Controls journal visibility using the existing privacy preference.

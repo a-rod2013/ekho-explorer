@@ -23,6 +23,11 @@ class GetOpenPollsQuery(private val ownerId: String) : FirestoreQuery<List<Poll>
         )
 }
 
+class GetPollQuery(private val pollId: String) : FirestoreQuery<Poll?>() {
+    override suspend fun run(db: FirestoreContext): Poll? =
+        db.getDocument(db.document(PollFields.COLLECTION, pollId), PollMapper)
+}
+
 class GetPollPhotoQuery(private val pollId: String, private val index: Int) : FirestoreQuery<PostPhoto?>() {
     override suspend fun run(db: FirestoreContext): PostPhoto? =
         db.getDocument(db.document(PollFields.COLLECTION, pollId, PollFields.PHOTOS, index.toString()), PostPhotoMapper)

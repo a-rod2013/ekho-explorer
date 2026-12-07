@@ -62,6 +62,7 @@ fun SettingsScreen(
     isSavingAccountPrivacy: Boolean,
     onAccountPrivacyChange: (Boolean) -> Unit,
     accountPrivacyError: String? = null,
+    onRetryAccountPrivacy: (() -> Unit)? = null,
     onAdminDashboard: (() -> Unit)? = null,
     onOpenBlockedUsers: () -> Unit = {}
 ) {
@@ -181,6 +182,7 @@ fun SettingsScreen(
                 isSavingAccountPrivacy = isSavingAccountPrivacy,
                 onAccountPrivacyChange = onAccountPrivacyChange,
                 accountPrivacyError = accountPrivacyError,
+                onRetryAccountPrivacy = onRetryAccountPrivacy,
                 onOpenBlockedUsers = onOpenBlockedUsers
             )
 

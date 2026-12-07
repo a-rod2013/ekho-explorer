@@ -718,6 +718,9 @@ private fun AppNavHost(
                         isSavingAccountPrivacy = profileUiState.isSavingPrivacy,
                         onAccountPrivacyChange = profileViewModel::setAccountPrivacy,
                         accountPrivacyError = profileUiState.privacyErrorMessage,
+                        onRetryAccountPrivacy = profileUiState.privacyRetryTarget?.let { target ->
+                            { profileViewModel.setAccountPrivacy(target) }
+                        },
                         onAdminDashboard = if (
                             activeUser.isSignedIn && activeUser.isAdmin
                         ) {
