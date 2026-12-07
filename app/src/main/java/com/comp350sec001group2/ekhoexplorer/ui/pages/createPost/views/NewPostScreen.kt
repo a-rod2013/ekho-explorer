@@ -1,5 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.createPost.views
 
+import androidx.activity.compose.BackHandler
+import com.comp350sec001group2.ekhoexplorer.ui.components.DiscardDraftDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -113,6 +115,16 @@ fun NewPostScreen(
         pendingPath = null
     }
 
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    val requestBack: () -> Unit = {
+        if (!state.isPosting) {
+            if (state.caption.isNotBlank() || state.photos.isNotEmpty()) confirmDiscard = true
+            else onBack()
+        }
+    }
+    BackHandler(onBack = requestBack)
+    if (confirmDiscard) DiscardDraftDialog(onKeepEditing = { confirmDiscard = false }, onDiscard = onBack)
+
     LaunchedEffect(state.posted) { if (state.posted) onBack() }
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -135,7 +147,7 @@ fun NewPostScreen(
                     .padding(horizontal = d.sm, vertical = d.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, enabled = !state.isPosting) {
+                IconButton(onClick = requestBack, enabled = !state.isPosting) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         "Back",

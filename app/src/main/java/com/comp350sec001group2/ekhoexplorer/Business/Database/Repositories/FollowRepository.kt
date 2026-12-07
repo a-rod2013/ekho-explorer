@@ -203,16 +203,6 @@ class FollowRepository(
         )
     }
 
-    // Returns the IDs of accounts that follow the specified user.
-    suspend fun getFollowerIds(userId: String): List<String> {
-        require(EhkoCache.activeUser.isSignedIn)
-        require(userId.isNotBlank())
-
-        return service.execute(
-            GetFollowerIdsQuery(userId)
-        )
-    }
-
     // Returns the IDs of accounts the specified user follows.
     suspend fun getFollowingIds(userId: String): List<String> {
         require(EhkoCache.activeUser.isSignedIn)
@@ -220,6 +210,10 @@ class FollowRepository(
 
         return service.execute(
             GetFollowingIdsQuery(userId)
+        )
+    }
+
+    // Retrieves the post notification preference for a followed account.
     suspend fun getPostNotificationsEnabled(
         targetUserId: String,
     ): Boolean? {
@@ -237,26 +231,22 @@ class FollowRepository(
         )
     }
 
-    suspend fun setPostNotificationsEnabled(
-        targetUserId: String,
-        enabled: Boolean,
-    ) {
-        val me = EhkoCache.activeUser
-
-        require(me.isSignedIn)
-        require(targetUserId.isNotBlank())
-        require(me.userId != targetUserId)
-
-        service.execute(
-            SetFollowPostNotificationsCommand(
-                followerId = me.userId,
-                followingId = targetUserId,
-                enabled = enabled,
-            ),
-        )
+    suspend fun getFollowerIds(userId: String): List<String> {
+        require(EhkoCache.activeUser.isSignedIn)
+        require(userId.isNotBlank())
+        return service.execute(GetFollowerIdsQuery(userId))
     }
 
     suspend fun getStats(userId: String): FollowStats {
+        require(EhkoCache.activeUser.isSignedIn)
+        require(userId.isNotBlank())
         return service.execute(GetFollowStatsQuery(userId))
+    }
+
+    suspend fun setPostNotificationsEnabled(targetUserId: String, enabled: Boolean) {
+        val me = EhkoCache.activeUser
+        require(me.isSignedIn)
+        require(targetUserId.isNotBlank() && targetUserId != me.userId)
+        service.execute(SetFollowPostNotificationsCommand(me.userId, targetUserId, enabled))
     }
 }

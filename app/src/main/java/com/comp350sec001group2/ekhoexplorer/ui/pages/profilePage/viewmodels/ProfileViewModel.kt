@@ -55,6 +55,7 @@ data class ProfileUiState(
     val isPrivate: Boolean = false,
     val isSavingPrivacy: Boolean = false,
     val privacyErrorMessage: String? = null,
+    val privacyRetryTarget: Boolean? = null,
     val posts: List<Post> = emptyList(),
     val isLoading: Boolean = true,
     val isSavingBio: Boolean = false,
@@ -317,6 +318,10 @@ class ProfileViewModel(
                             bio = profile.bio,
                             bioDraft = profile.bio,
                             isPrivate = profile.isPrivate,
+                            privacyErrorMessage = if (profile.privacySyncPending) {
+                                "Some posts may still have the previous visibility."
+                            } else null,
+                            privacyRetryTarget = profile.isPrivate.takeIf { profile.privacySyncPending },
                             joinDate = profile.createdAt?.let { date ->
                                 joinDateFormatter.format(date)
                             } ?: "",
@@ -418,7 +423,7 @@ class ProfileViewModel(
             return
         }
 
-        if (uiState.isPrivate == isPrivate) return
+        if (uiState.isPrivate == isPrivate && uiState.privacyRetryTarget != isPrivate) return
 
         uiState = uiState.copy(
             isSavingPrivacy = true,
@@ -436,7 +441,8 @@ class ProfileViewModel(
                     uiState = uiState.copy(
                         isPrivate = isPrivate,
                         isSavingPrivacy = false,
-                        privacyErrorMessage = null
+                        privacyErrorMessage = null,
+                        privacyRetryTarget = null,
                     )
                 }
             } catch (e: CancellationException) {
@@ -448,31 +454,11 @@ class ProfileViewModel(
                     e
                 )
 
-                Log.e(
-                    "PrivacyDebug",
-                    "Privacy update failed: ${e.message}",
-                    e
-                )
-
-                if (loadedUserId == userId &&
-                    EhkoCache.activeUser.isSignedIn &&
-                    EhkoCache.activeUser.userId == userId
-                ) {
+                if (loadedUserId == userId && EhkoCache.activeUser.userId == userId) {
                     uiState = uiState.copy(
                         isSavingPrivacy = false,
-
-                        privacyErrorMessage = buildString {
-                            append("Privacy update failed: ")
-                            append(e.message ?: e.javaClass.simpleName)
-
-                            var cause = e.cause
-                            while (cause != null) {
-                                append(" | Caused by: ")
-                                append(cause.message ?: cause.javaClass.simpleName)
-                                cause = cause.cause
-                            }
-                        }
-
+                        privacyErrorMessage = "Some posts may still have the previous visibility.",
+                        privacyRetryTarget = isPrivate,
                     )
                 }
             }

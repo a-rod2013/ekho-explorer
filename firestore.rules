@@ -254,7 +254,7 @@ service cloud.firestore {
       // Account owner can edit bio, journal privacy, and account privacy.
       allow update: if isUser(userId)
       && request.resource.data.diff(resource.data)
-        .affectedKeys().hasOnly(["bio", "journalPrivate", "isPrivate"])
+        .affectedKeys().hasOnly(["bio", "journalPrivate", "isPrivate", "privacySyncPending"])
       && (!("bio" in request.resource.data.diff(resource.data).affectedKeys())
       || (request.resource.data.bio is string
       && request.resource.data.bio.size() <= 160))
@@ -263,7 +263,9 @@ service cloud.firestore {
       && (request.resource.data.journalPrivate == true
       || isAccountActive(userId))))
       && (!("isPrivate" in request.resource.data.diff(resource.data).affectedKeys())
-      || request.resource.data.isPrivate is bool);
+      || request.resource.data.isPrivate is bool)
+      && (!("privacySyncPending" in request.resource.data.diff(resource.data).affectedKeys())
+      || request.resource.data.privacySyncPending is bool);
 
       // Administrators can suspend general user accounts.
       allow update: if isAdmin()
@@ -527,21 +529,21 @@ service cloud.firestore {
 
     // Feed
 
+
+    // A post is visible if it is public, belongs to the viewer,
+    // or belongs to an account the viewer is approved to follow.
+    function canReadPost(d) {
+      return signedIn()
+      && (
+        d.get('isPublic', false) == true
+        || d.userId == request.auth.uid
+        || exists(
+          /databases/$(database)/documents/follows/$(request.auth.uid + '_' + d.userId)
+        )
+      );
+    }
+
     match /posts/{postId} {
-
-      // A post is visible if it is public, belongs to the viewer,
-      // or belongs to an account the viewer is approved to follow.
-      function canReadPost(d) {
-        return signedIn()
-        && (
-          d.get('isPublic', false) == true
-          || d.userId == request.auth.uid
-          || exists(
-            /databases/$(database)/documents/follows/$(request.auth.uid + '_' + d.userId)
-          )
-        );
-      }
-
       allow get, list: if canReadPost(resource.data);
 
       allow create: if signedIn()
@@ -762,7 +764,9 @@ service cloud.firestore {
 
     // "Friends" means the viewer follows the owner.
     function follows(ownerId) {
-      return signedIn() && ownerId in usersDoc(request.auth.uid).get('following', []);
+      return signedIn() && exists(
+      /databases/$(database)/documents/follows/$(request.auth.uid + '_' + ownerId)
+      );
     }
 
     function canReadTrailData(d) {
@@ -1112,7 +1116,14 @@ service cloud.firestore {
 
     // Verification polls.
     match /polls/{pollId} {
-      allow get, list: if signedIn();
+      function canAccessPoll() {
+        return signedIn() && (isAdmin() || canReadPost(
+          get(/databases/$(database)/documents/posts/$(pollId)).data
+        ));
+      }
+
+      allow get: if isUser(resource.data.ownerId) || canAccessPoll();
+      allow list: if isUser(resource.data.ownerId) || isAdmin();
 
       allow create: if signedIn()
       && isAccountActive(request.auth.uid)
@@ -1140,6 +1151,7 @@ service cloud.firestore {
 
       allow update: if signedIn()
       && isAccountActive(request.auth.uid)
+      && canAccessPoll()
       && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['yesCount', 'noCount'])
       && resource.data.status == 'open'
       && request.time < resource.data.endsAt
@@ -1174,7 +1186,7 @@ service cloud.firestore {
       allow delete: if false;
 
       match /photos/{n} {
-        allow get, list: if signedIn();
+        allow get, list: if canAccessPoll();
 
         allow create: if signedIn()
         && isAccountActive(request.auth.uid)
@@ -1199,6 +1211,7 @@ service cloud.firestore {
         allow create: if signedIn()
         && isAccountActive(request.auth.uid)
         && voterId == request.auth.uid
+        && canAccessPoll()
         && request.resource.data.keys().hasOnly(['vote', 'votedAt'])
         && request.resource.data.vote in ['YES', 'NO']
         && request.resource.data.votedAt == request.time
@@ -1216,8 +1229,10 @@ service cloud.firestore {
 
     // Map pins.
     match /pins/{pinId} {
-      allow get, list: if signedIn()
+      allow list: if signedIn()
       && (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid);
+      allow get: if signedIn() && (resource.data.ownerId == request.auth.uid
+      || (resource.data.visibility == 'PUBLIC' && resource.data.expiresAt > request.time));
 
       allow create: if signedIn()
       && request.resource.data.ownerId == request.auth.uid
@@ -1249,8 +1264,9 @@ service cloud.firestore {
       match /photo/{n} {
         allow get: if signedIn()
         && n == '0'
-        && (get(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
-        || get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid);
+        && (get(/databases/$(database)/documents/pins/$(pinId)).data.ownerId == request.auth.uid
+        || (get(/databases/$(database)/documents/pins/$(pinId)).data.visibility == 'PUBLIC'
+        && get(/databases/$(database)/documents/pins/$(pinId)).data.expiresAt > request.time));
 
         allow create, update: if signedIn()
         && isAccountActive(request.auth.uid)
@@ -1391,6 +1407,15 @@ service cloud.firestore {
       && after.lastSpinId == spinId
       && after.balance == before.balance - data.bet + data.payout
       && after.updatedAt == request.time;
+    }
+
+    match /tokenLeaderboard/{userId} {
+      allow read: if signedIn();
+      allow create, update: if isUser(userId)
+      && request.resource.data.keys().hasOnly(['balance'])
+      && request.resource.data.balance is int
+      && request.resource.data.balance >= 0
+      && request.resource.data.balance == getAfter(gamificationWalletPath(userId)).data.balance;
     }
 
     match /gamification/{userId} {

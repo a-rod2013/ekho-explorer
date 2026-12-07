@@ -7,6 +7,9 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreErrorKind
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreException
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.PostFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UserProfileFields
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 
 class UpdateAccountPrivacyCommand(
@@ -24,36 +27,38 @@ class UpdateAccountPrivacyCommand(
             )
         }
 
+        // New posts use the new visibility as soon as the profile write commits.
+        val profile = db.document(UserProfileFields.COLLECTION, userId)
+        profile.update(
+            UserProfileFields.IS_PRIVATE, isPrivate,
+            UserProfileFields.PRIVACY_SYNC_PENDING, true,
+        ).await()
+
         val posts = db.collection(PostFields.COLLECTION)
             .whereEqualTo(PostFields.USER_ID, userId)
-            .get()
-            .await()
+            .orderBy(FieldPath.documentId())
+            .limit(100)
+        var cursor: DocumentSnapshot? = null
+        while (true) {
+            val query = cursor?.let { posts.startAfter(it) } ?: posts
+            val page = query.get(Source.SERVER).await().documents
+            if (page.isEmpty()) break
 
-        // One batch supports a maximum of 500 writes.
-        // Reserve one write for the user profile.
-        val postsToUpdate = posts.documents.filter { post ->
-            post.getBoolean("isPublic") != !isPrivate
+            val changes = page.filter { it.getBoolean(PostFields.IS_PUBLIC) != !isPrivate }
+            if (changes.isNotEmpty()) {
+                val batch = db.firestore.batch()
+                changes.forEach { batch.update(it.reference, PostFields.IS_PUBLIC, !isPrivate) }
+                batch.commit().await()
+            }
+            cursor = page.last()
         }
 
-        if (postsToUpdate.size > 499) {
-            throw FirestoreException(
-                FirestoreErrorKind.INVALID_ARGUMENT,
-                "Too many posts for a single privacy update"
-            )
-        }
-
-        val batch = db.firestore.batch()
-
-        batch.update(
-            db.document(UserProfileFields.COLLECTION, userId),
-            UserProfileFields.IS_PRIVATE,
-            isPrivate
-        )
-
-        for (post in postsToUpdate) {
-            batch.update(post.reference, "isPublic", !isPrivate)
-        }
-
-        batch.commit().await()
+        db.firestore.runTransaction { transaction ->
+            val current = transaction.get(profile)
+            if (current.getBoolean(UserProfileFields.IS_PRIVATE) != isPrivate) {
+                throw FirestoreException(FirestoreErrorKind.INVALID_ARGUMENT, "Privacy changed on another device")
+            }
+            transaction.update(profile, UserProfileFields.PRIVACY_SYNC_PENDING, false)
+        }.await()
     }
 }

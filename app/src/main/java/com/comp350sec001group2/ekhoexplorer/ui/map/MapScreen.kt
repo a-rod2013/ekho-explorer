@@ -113,11 +113,20 @@ fun MapScreen(
         TrailRules.canView(trail, activeUser.toViewer())
     }
 
-    // Load saved trails when the map opens
-    LaunchedEffect(trailRepository, activeUser.userId) {
+    var retryRevision by remember { mutableStateOf(0) }
+    var trailLoadFailed by remember { mutableStateOf(false) }
+    var ownPinsFailed by remember { mutableStateOf(false) }
+    var publicPinsFailed by remember { mutableStateOf(false) }
+    var locationMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(trailRepository, activeUser.userId, retryRevision) {
         try {
             trailRepository.refresh()
+            trailLoadFailed = false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            trailLoadFailed = true
             Log.e("EkhoMap", "Failed to load trails", e)
         }
     }
@@ -532,7 +541,7 @@ fun MapScreen(
         }
     }
     // Restore saved Journal and Firestore observations
-    LaunchedEffect(activeUser.userId, mapStyleReady, resumeRevision) {
+    LaunchedEffect(activeUser.userId, mapStyleReady, resumeRevision, retryRevision) {
 
         if (!mapStyleReady) return@LaunchedEffect
 
@@ -559,8 +568,11 @@ fun MapScreen(
         }
 
         ownPins = try {
-            pinRepository.ownPins()
+            pinRepository.ownPins().also { ownPinsFailed = false }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            ownPinsFailed = true
             Log.e("MapPins", "Failed to load own pins", e)
             emptyList()
         }
@@ -577,7 +589,7 @@ fun MapScreen(
     }
 
     // Public pins for the cells on screen, 600 ms after the camera stops
-    LaunchedEffect(cameraRevision, mapStyleReady, activeUser.userId, loadedCells) {
+    LaunchedEffect(cameraRevision, mapStyleReady, activeUser.userId, loadedCells, retryRevision) {
         if (!mapStyleReady || !activeUser.isSignedIn) return@LaunchedEffect
         val currentMap = map ?: return@LaunchedEffect
         kotlinx.coroutines.delay(600)
@@ -587,6 +599,7 @@ fun MapScreen(
         )
         if (cells == null) {
             zoomedOut = true
+            publicPinsFailed = false
             areaPins = emptyList()
             loadedCells = emptySet()
             return@LaunchedEffect
@@ -596,19 +609,28 @@ fun MapScreen(
         try {
             areaPins = pinRepository.publicPinsIn(cells)
             loadedCells = cells
+            publicPinsFailed = false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            publicPinsFailed = true
             Log.e("MapPins", "Failed to load public pins for the screen", e)
             areaPins = emptyList()
         }
     }
 
-    LaunchedEffect(ownPins, areaPins) {
-        val pins = PinLoadRules.merge(ownPins, areaPins, System.currentTimeMillis())
-        shownPins = pins
-        observations.clear()
-        observations.addAll(pins.map { it.toObservationMarker(activeUser.userId) })
-        expandedMarkers.clear()
-        expandedCluster = null
+    LaunchedEffect(ownPins, areaPins, activeUser.userId, resumeRevision) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val pins = PinLoadRules.merge(ownPins, areaPins, now)
+            shownPins = pins
+            observations.clear()
+            observations.addAll(pins.map { it.toObservationMarker(activeUser.userId) })
+            expandedMarkers.clear()
+            expandedCluster = null
+            val nextExpiry = pins.minOfOrNull { it.expiresAtMillis } ?: break
+            kotlinx.coroutines.delay((nextExpiry - System.currentTimeMillis()).coerceAtLeast(1))
+        }
     }
 
     // Refresh map markers when search or filters change
@@ -792,6 +814,24 @@ fun MapScreen(
                     modifier = Modifier.testTag("map-species-chip")
                 )
             }
+            if (trailLoadFailed || ownPinsFailed || publicPinsFailed) {
+                androidx.compose.material3.Surface(color = AppStyle.colors.surface) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val layers = listOfNotNull(
+                            "trails".takeIf { trailLoadFailed },
+                            "your pins".takeIf { ownPinsFailed },
+                            "public pins".takeIf { publicPinsFailed },
+                        )
+                        Text("Couldn't load " + layers.joinToString(), modifier = Modifier.weight(1f))
+                        TextButton(onClick = { retryRevision++ }) { Text("Retry") }
+                    }
+                }
+            }
+            locationMessage?.let { message ->
+                androidx.compose.material3.Surface(color = AppStyle.colors.surface) {
+                    TextButton(onClick = { locationMessage = null }) { Text(message) }
+                }
+            }
             if (zoomedOut) {
                 androidx.compose.material3.Surface(
                     color = AppStyle.colors.surface,
@@ -830,6 +870,7 @@ fun MapScreen(
             onClick = {
                 getObservationLocation(context) { location ->
                     if (location != null) {
+                        locationMessage = null
                         map?.animateCamera(
                             CameraUpdateFactory.newLatLngZoom(
                                 location,
@@ -837,7 +878,9 @@ fun MapScreen(
                             )
                         )
                     } else {
-                        Log.e("EkhoMap", "Could not get current location")
+                        locationMessage = if (context.hasAnyLocationPermission()) {
+                            "Location is unavailable. Try again in an open area."
+                        } else "Allow location access to center the map."
                     }
                 }
             },

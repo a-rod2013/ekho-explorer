@@ -1,6 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.journal.views
 
 import android.net.Uri
+import com.comp350sec001group2.ekhoexplorer.ui.components.DiscardDraftDialog
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -128,8 +129,15 @@ fun ObservationComposerScreen(
         onDispose { if (viewModel.state.value.savedCardId == null) cameraFiles.values.forEach { File(it).delete() } }
     }
 
-    BackHandler(enabled = state.isSaving) { /* ignored while saving */ }
-    BackHandler(enabled = !state.isSaving) { onBack() }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    BackHandler {
+        if (!state.isSaving) {
+            if (state.photos.isNotEmpty() || state.choice != null || state.category != null || state.isPublic) {
+                confirmDiscard = true
+            } else onBack()
+        }
+    }
+    if (confirmDiscard) DiscardDraftDialog(onKeepEditing = { confirmDiscard = false }, onDiscard = onBack)
 
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(d.lg).testTag("composer"),

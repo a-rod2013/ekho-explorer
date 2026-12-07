@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -107,7 +106,7 @@ fun VerificationPostCard(
                     }
                 } else {
                     state.resultLabel?.let { label ->
-                        AssistChip(onClick = {}, label = { Text(label) }, modifier = Modifier.testTag("poll-result"))
+                        Text(label, style = AppStyle.type.captionAction, modifier = Modifier.testTag("poll-result"))
                     }
                 }
                 if (state.showCounts) {

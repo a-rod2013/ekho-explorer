@@ -38,7 +38,8 @@ class GetUserPostsQuery(
             )
         }
 
-        return posts.sortedWith(
+        // Verification polls are not shown on profiles.
+        return posts.filterNot { it.isVerification }.sortedWith(
             compareByDescending<Post> { it.createdAtMillis }.thenByDescending { it.id }
         )
     }
