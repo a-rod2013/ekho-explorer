@@ -192,6 +192,32 @@ class AppContainer(
 
     val pinRepository: PinRepository = FirestorePinRepository(service)
 
+    val devDataTools: com.comp350sec001group2.ekhoexplorer.Business.Dev.DevDataTools by lazy {
+        com.comp350sec001group2.ekhoexplorer.Business.Dev.DevDataTools(
+            clearData = {
+                service.execute(com.comp350sec001group2.ekhoexplorer.Business.Dev.ClearUserDataCommand(EhkoCache.activeUser.userId))
+            },
+            seeder = com.comp350sec001group2.ekhoexplorer.Business.Dev.DevSeeder(
+                repository = journalCardRepository,
+                species = com.comp350sec001group2.ekhoexplorer.Business.Dev.INaturalistSeedSource(),
+                photos = com.comp350sec001group2.ekhoexplorer.Business.Dev.HttpSeedPhotoFetcher(),
+                posts = com.comp350sec001group2.ekhoexplorer.Business.Dev.FirestoreSeedPostWriter(service, photoPreparer) {
+                    EhkoCache.activeUser.let { Triple(it.userId, it.userName, it.avatarUrl) }
+                },
+                location = com.comp350sec001group2.ekhoexplorer.Business.Journal.Cards.AndroidObservationLocationSource(appContext),
+            ),
+            afterChange = {
+                journalCardRepository.clear()
+                withContext(Dispatchers.IO) { byteCache.clear() }
+                try {
+                    feedRepository.refresh()
+                } catch (e: FirestoreException) {
+                    Log.w("AppContainer", "Could not reload the feed: ${e.kind}", e)
+                }
+            },
+        )
+    }
+
     val userRelationsRepository: UserRelationsRepository = FirestoreUserRelationsRepository(service)
 
     val followRepository = FollowRepository(
