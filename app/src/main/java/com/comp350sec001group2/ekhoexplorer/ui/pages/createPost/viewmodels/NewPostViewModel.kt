@@ -3,6 +3,7 @@ package com.comp350sec001group2.ekhoexplorer.ui.pages.createPost.viewmodels
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.lifecycle.ViewModel
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -59,7 +60,7 @@ class NewPostViewModel(
 
     fun onPost() {
         val current = _state.value
-        if (!current.canPost) return
+        if (!current.canPost || !EhkoCache.activeUser.canInteract) return
         _state.update { it.copy(isPosting = true, message = null) }
         viewModelScope.launch {
             try {
@@ -73,6 +74,10 @@ class NewPostViewModel(
                     }
                 }
                 val prepared = preparer.prepare(sources)
+                if (!EhkoCache.activeUser.canInteract) {
+                    _state.update { it.copy(isPosting = false, message = "Posting is temporarily unavailable.") }
+                    return@launch
+                }
                 feed.addPost(current.caption, emptyList(), prepared)
                 _state.update { it.copy(isPosting = false, posted = true) }
             } catch (e: CancellationException) {

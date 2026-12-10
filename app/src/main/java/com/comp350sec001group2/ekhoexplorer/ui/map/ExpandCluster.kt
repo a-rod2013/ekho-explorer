@@ -43,7 +43,9 @@ fun expandCluster(
 
         val icon = createObservationIcon(
             context = context,
-            category = observation.category
+            category = observation.category,
+            isPrivate = observation.isPrivate,
+            isOwn = observation.isOwn
         )
 
         val marker = map.addMarker(

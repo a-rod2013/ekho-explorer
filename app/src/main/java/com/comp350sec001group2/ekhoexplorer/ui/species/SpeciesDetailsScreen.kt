@@ -37,7 +37,8 @@ fun SpeciesDetailsScreen(
     speciesId: Int,
     onBack: () -> Unit
 ) {
-    val apiService = remember { SpeciesApiService() }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val apiService = remember { (appContext as com.comp350sec001group2.ekhoexplorer.EkhoApp).container.speciesApi }
 
     var species by remember(speciesId) {
         mutableStateOf<SpeciesApiResult?>(null)
@@ -180,6 +181,17 @@ fun SpeciesDetailsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = AppStyle.colors.textSecondary
                     )
+
+                    if (details.description?.trim()?.endsWith("...") == true ||
+                        details.description?.trim()?.endsWith("…") == true
+                    ) {
+                        Text(
+                            text = "Note: This description is an abbreviated summary provided by iNaturalist.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppStyle.colors.textSecondary,
+                            fontStyle = FontStyle.Italic
+                        )
+                    }
 
                     Spacer(
                         modifier = Modifier.height(AppStyle.dimens.md)

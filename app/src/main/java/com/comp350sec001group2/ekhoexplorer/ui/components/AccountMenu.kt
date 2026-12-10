@@ -18,6 +18,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
+
+data class JournalMenuSettings(
+    val journalPrivate: Boolean,
+    val busy: Boolean,
+    val message: String?,
+    val onSetPrivate: (Boolean) -> Unit,
+    val onClearPins: () -> Unit,
+    val onMessageShown: () -> Unit,
+)
+
+data class DevMenuSettings(
+    val busy: Boolean,
+    val status: String?,
+    val message: String?,
+    val onReset: () -> Unit,
+    val onClear: () -> Unit,
+    val onMessageShown: () -> Unit,
+)
 
 @Composable
 fun AccountMenu(
@@ -26,9 +46,13 @@ fun AccountMenu(
     modifier: Modifier = Modifier,
     onChangePassword: (() -> Unit)? = null,
     onRequestUsernameChange: (() -> Unit)? = null,
+    journal: JournalMenuSettings? = null,
+    onAdminDashboard: (() -> Unit)? = null,
 ) {
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
+    var confirmingClear by remember { mutableStateOf(false) }
 
     Box(modifier) {
         IconButton(onClick = { expanded = true }, modifier = Modifier.testTag("account-button")) {
@@ -60,12 +84,70 @@ fun AccountMenu(
                     modifier = Modifier.testTag("username-change-item"),
                 )
             }
+
+            if (journal != null) {
+                val canChangePrivacy = !journal.busy &&
+                    (activeUser.canInteract || !journal.journalPrivate)
+                DropdownMenuItem(
+                    text = { Text("Journal is private") },
+                    trailingIcon = {
+                        androidx.compose.material3.Switch(
+                            checked = journal.journalPrivate,
+                            onCheckedChange = null,
+                            enabled = canChangePrivacy,
+                        )
+                    },
+                    enabled = canChangePrivacy,
+                    onClick = { journal.onSetPrivate(!journal.journalPrivate) },
+                    modifier = Modifier.testTag("journal-private-item"),
+                )
+                DropdownMenuItem(
+                    text = { Text("Clear public pins") },
+                    enabled = !journal.busy,
+                    onClick = { expanded = false; confirmingClear = true },
+                    modifier = Modifier.testTag("clear-pins-item"),
+                )
+            }
+
+            if (onAdminDashboard != null) {
+                DropdownMenuItem(
+                    text = { Text("Admin Dashboard") },
+                    onClick = {
+                        expanded = false
+                        onAdminDashboard()
+                    },
+                    modifier = Modifier.testTag("admin-dashboard-item")
+                )
+            }
+
             DropdownMenuItem(
                 text = { Text("Sign out") },
                 onClick = { expanded = false; confirming = true },
                 modifier = Modifier.testTag("sign-out-item"),
             )
         }
+    }
+
+    if (confirmingClear && journal != null) {
+        AlertDialog(
+            onDismissRequest = { confirmingClear = false },
+            title = { Text("Clear public pins?") },
+            text = { Text("This removes your public pins from the map for everyone. Your private pins and your journal stay.") },
+            confirmButton = {
+                TextButton(
+                    onClick = { confirmingClear = false; journal.onClearPins() },
+                    modifier = Modifier.testTag("clear-pins-confirm"),
+                ) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("Cancel") } },
+        )
+    }
+    if (journal?.message != null) {
+        AlertDialog(
+            onDismissRequest = journal.onMessageShown,
+            text = { Text(journal.message, modifier = Modifier.testTag("journal-settings-message")) },
+            confirmButton = { TextButton(onClick = journal.onMessageShown) { Text("OK") } },
+        )
     }
 
     if (confirming) {

@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -19,11 +20,14 @@ import androidx.compose.ui.Modifier
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun AppHeader(
     onSpeciesClick: () -> Unit,
     onNotificationsClick: () -> Unit,
+    onGameClick: () -> Unit,
     onSignOut: () -> Unit,
     onSearchClick: () -> Unit,
     onMapSearchClick: () -> Unit,
@@ -45,7 +49,6 @@ fun AppHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
             .padding(AppStyle.dimens.md),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -73,10 +76,17 @@ fun AppHeader(
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
+            android.util.Log.d("PageTitle", "pageTitle = $pageTitle")
             when (pageTitle) {
                 "Field Journal" -> {
-                    Button(onClick = onSpeciesClick) {
-                        Text("Species Search")
+                    Button(
+                        modifier = Modifier.padding(horizontal = 3.dp),
+                        onClick = onGameClick
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SportsEsports,
+                            contentDescription = "Games"
+                        )
                     }
                 }
 
@@ -131,16 +141,6 @@ fun AppHeader(
 
                 "Profile" -> {
                     accountMenu?.invoke()
-                }
-
-                "Species Search" -> {
-                    IconButton(onClick = onSearchClick) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "Search species",
-                            tint = AppStyle.colors.textPrimary
-                        )
-                    }
                 }
             }
         }

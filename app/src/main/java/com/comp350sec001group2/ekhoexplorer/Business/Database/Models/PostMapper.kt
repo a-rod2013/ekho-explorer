@@ -16,5 +16,9 @@ object PostMapper : DocumentReader<Post> {
         userId = doc.stringOrNull(PostFields.USER_ID) ?: "",
         commentCount = doc.longOrNull(PostFields.COMMENT_COUNT)?.toInt() ?: 0,
         photoCount = doc.longOrNull(PostFields.PHOTO_COUNT)?.toInt() ?: 0,
-    )
+        type = doc.stringOrNull(PostFields.TYPE) ?: "",
+        pollId = doc.stringOrNull(PostFields.POLL_ID) ?: "",
+        createdAtMillis = doc.dateOrNull(PostFields.CREATED_AT)?.time ?: 0L,
+        isPublic = doc.booleanOrNull(PostFields.IS_PUBLIC) ?: true,
+        )
 }

@@ -1,5 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.navigation.models
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
+
 sealed class Screen(
     val destination: String,
     val title: String
@@ -11,13 +13,38 @@ sealed class Screen(
         title = "Journal"
     )
 
-    data object ObservationDetails : Screen(
-        destination = "journal/observation/{entryId}",
-        title = "Observation Details"
+    data object JournalCard : Screen(
+        destination = "journal/card/{cardId}",
+        title = "Species Card"
     ) {
-        fun createRoute(entryId: String): String =
-            "journal/observation/${android.net.Uri.encode(entryId)}"
+        fun route(cardId: String): String = "journal/card/${android.net.Uri.encode(cardId)}"
     }
+
+    data object JournalNew : Screen(
+        destination = "journal/new",
+        title = "New Observation"
+    )
+
+    data object VisitorJournal : Screen(
+        destination = "journal/user/{userId}",
+        title = "Species Cards"
+    ) {
+        fun route(userId: String): String = "journal/user/${android.net.Uri.encode(userId)}"
+    }
+
+    data object VisitorCard : Screen(
+        destination = "journal/user/{userId}/card/{cardId}",
+        title = "Species Card"
+    ) {
+        fun route(userId: String, cardId: String): String =
+            "journal/user/${android.net.Uri.encode(userId)}/card/${android.net.Uri.encode(cardId)}"
+    }
+
+    data object Games : Screen (
+        destination = "games",
+        title = "Games"
+    )
+
     data object Map : Screen(
         destination = "map",
         title = "Map"
@@ -40,6 +67,21 @@ sealed class Screen(
         title = "Profile"
     )
 
+    data object Settings : Screen(
+        destination = "settings",
+        title = "Settings"
+    )
+
+    data object BlockedUsers : Screen(
+        destination = "blocked_users",
+        title = "Blocked accounts"
+    )
+
+    data object ThemeSettings: Screen(
+        destination = "theme_settings",
+        title = "Theme"
+    )
+
     // Opened when tapping a user's avatar / username in the feed
     data object UserProfile : Screen(
         destination = "userProfile/{userId}",
@@ -47,6 +89,40 @@ sealed class Screen(
     ) {
         fun route(userId: String) = "userProfile/$userId"
     }
+
+    // Opened when tapping a user's followers or following count.
+    data object FollowList : Screen(
+        destination = "followList/{userId}/{username}/{listType}",
+        title = "Followers and Following"
+    ) {
+        fun route(
+            userId: String,
+            username: String,
+            listType: FollowListType
+        ): String =
+            "followList/${android.net.Uri.encode(userId)}/${android.net.Uri.encode(username)}/${listType.name}"
+    }
+
+    data object AdminDashboard : Screen(
+        destination = "adminDashboard",
+        title = "Admin Dashboard"
+    )
+
+    data object AdminUserManagement : Screen(
+        destination = "adminUserManagement",
+        title = "User Management"
+    )
+
+    data object AdminReports : Screen(
+        destination = "adminReports",
+        title = "Reports"
+    )
+
+
+    data object AdminModerationHistory : Screen(
+        destination = "adminModerationHistory",
+        title = "Moderation History"
+    )
 
     // Opened from the settings menu on the profile page
     data object UsernameChange : Screen(
@@ -75,11 +151,19 @@ sealed class Screen(
         title = "Notifications"
     )
 
+    data object FollowRequests : Screen(
+        destination = "follow_requests",
+        title = "Follow requests"
+    )
+
     // Feed post creation
     data object NewPost : Screen(
-        destination = "newPost",
+        destination = "newPost?caption={caption}",
         title = "New post"
-    )
+    ) {
+        fun route(caption: String = ""): String =
+            if (caption.isEmpty()) "newPost" else "newPost?caption=${android.net.Uri.encode(caption)}"
+    }
 
     // Trails
     data object AllTrails : Screen(

@@ -42,6 +42,7 @@ data class TrailListUiState(
     val ascending: Boolean = false,
     val locationNote: String? = null,
     val currentUserId: String = "",
+    val canInteract: Boolean = false,
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val hasError: Boolean = false,
@@ -82,6 +83,7 @@ class TrailListViewModel(
                 access = accessNow,
                 hasOrigin = from != null,
                 userId = user.userId,
+                canInteract = user.canInteract,
             )
         }.combine(status) { s, st ->
             TrailListUiState(
@@ -92,6 +94,7 @@ class TrailListViewModel(
                 ascending = s.ascending,
                 locationNote = locationNote(s.access, s.hasOrigin, st.located),
                 currentUserId = s.userId,
+                canInteract = s.canInteract,
                 isLoading = st.loading,
                 isRefreshing = st.refreshing,
                 hasError = st.error,
@@ -107,6 +110,7 @@ class TrailListViewModel(
         val access: LocationAccess,
         val hasOrigin: Boolean,
         val userId: String,
+        val canInteract: Boolean,
     )
 
     init {
@@ -130,6 +134,7 @@ class TrailListViewModel(
     }
 
     fun onRequestVerification(trailId: String) {
+        if (!EhkoCache.activeUser.canInteract) return
         viewModelScope.launch {
             try {
                 repository.requestVerification(trailId)

@@ -1,5 +1,11 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
+import androidx.compose.ui.platform.testTag
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -49,7 +56,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.Post
@@ -63,12 +72,16 @@ import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.User
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
 import java.nio.ByteBuffer
 import kotlin.coroutines.cancellation.CancellationException
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 
 @Composable
 fun UserProfileScreen(
     userId: String,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSpeciesCards: () -> Unit = {},
+    onOpenFollowList: (String, FollowListType) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as EkhoApp
@@ -78,6 +91,7 @@ fun UserProfileScreen(
     )
 
     val uiState = viewModel.uiState
+    val activeUser by EhkoCache.activeUserFlow.collectAsStateWithLifecycle()
     var selectedPost by remember { mutableStateOf<Post?>(null) }
     var commentsPostId by remember { mutableStateOf<String?>(null) }
 
@@ -86,10 +100,80 @@ fun UserProfileScreen(
             uiState = uiState,
             onBack = onBack,
             onPostClick = { post -> selectedPost = post },
-            modifier = modifier
+            onOpenSpeciesCards = onOpenSpeciesCards,
+            modifier = modifier,
+            canFollow = viewModel.canFollow,
+            onToggleFollow = viewModel::toggleFollow,
+            canInteract = activeUser.canInteract,
+            onOpenFollowList = { listType ->
+                onOpenFollowList(uiState.username, listType)
+            },
+            canBlock = activeUser.isSignedIn &&
+                activeUser.canInteract &&
+                userId.isNotBlank() &&
+                activeUser.userId != userId &&
+                userId !in activeUser.blockedUserIds,
+
+            isBlocking = viewModel.isBlocking,
+
+            onBlockUser = {
+                viewModel.blockUser(onSuccess = onBack)
+            },
+            canUnhide = activeUser.canInteract &&
+                userId.isNotBlank() &&
+                activeUser.userId != userId &&
+                userId in activeUser.hiddenUserIds &&
+                userId !in activeUser.blockedUserIds,
+
+            isUnhiding = viewModel.isUnhiding,
+            onUnhideUser = viewModel::unhideUserPosts,
+            onPostNotificationsChange = viewModel::setPostNotificationsEnabled,
         )
 
-        selectedPost?.let { post ->
+        viewModel.blockErrorMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = viewModel::clearBlockError,
+                title = {
+                    Text("Unable to block account")
+                },
+                text = {
+                    Text(message)
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = viewModel::clearBlockError
+                    ) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
+
+        // Displays an error if unhiding the account fails.
+        viewModel.unhideErrorMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = viewModel::clearUnhideError,
+                title = {
+                    Text("Unable to unhide account")
+                },
+                text = {
+                    Text(message)
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = viewModel::clearUnhideError
+                    ) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
+
+        selectedPost?.let { selected ->
+            val post = uiState.posts.firstOrNull {
+                it.id == selected.id
+            } ?: selected
+
             Dialog(onDismissRequest = { selectedPost = null }) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -98,7 +182,9 @@ fun UserProfileScreen(
                 ) {
                     PostCard(
                         post = post,
-                        onVote = {},
+                        onVote = { vote ->
+                            viewModel.onPostVote(post.id, vote)
+                        },
                         isOwner = false,
                         onOpenComments = {
                             selectedPost = null
@@ -115,7 +201,7 @@ fun UserProfileScreen(
         commentsPostId?.let { postId ->
             CommentsSheet(
                 postId = postId,
-                onDismiss = { commentsPostId = null }
+                onDismiss = { commentsPostId = null },
             )
         }
     }
@@ -127,8 +213,76 @@ fun UserProfileScreenContent(
     uiState: ProfileUiState,
     onBack: () -> Unit,
     onPostClick: (Post) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSpeciesCards: () -> Unit = {},
+    canFollow: Boolean = false,
+    onToggleFollow: () -> Unit = {},
+    canInteract: Boolean = true,
+    onOpenFollowList: (FollowListType) -> Unit = {},
+    canBlock: Boolean = false,
+    isBlocking: Boolean = false,
+    onBlockUser: () -> Unit = {},
+    canUnhide: Boolean = false,
+    isUnhiding: Boolean = false,
+    onUnhideUser: () -> Unit = {},
+    onPostNotificationsChange: (Boolean) -> Unit = {},
 ) {
+
+    var showBlockConfirmation by remember {
+        mutableStateOf(false)
+    }
+
+    // Follow lists are only visible to approved followers of private accounts.
+    val canViewFollowLists =
+        canInteract &&
+            !uiState.isLoading &&
+            uiState.username.isNotBlank() &&
+            (!uiState.targetAccountPrivate || uiState.isFollowing == true)
+
+    // Confirms that the viewer intends to block this account.
+    if (showBlockConfirmation) {
+        AlertDialog(
+            onDismissRequest = {
+                showBlockConfirmation = false
+            },
+            title = {
+                Text("Block ${uiState.username}?")
+            },
+            text = {
+                Text(
+                    "Their posts and comments will be hidden. " +
+                        "If you follow this account, you will also " +
+                        "automatically unfollow them. " +
+                        "You can unblock this account at any time " +
+                        "from Settings."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBlockConfirmation = false
+                        onBlockUser()
+                    },
+                    enabled = canBlock && !isBlocking
+                ) {
+                    Text(
+                        text = "Block",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBlockConfirmation = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AppStyle.colors.background,
@@ -148,6 +302,67 @@ fun UserProfileScreenContent(
                             contentDescription = "Back",
                             tint = AppStyle.colors.textPrimary
                         )
+                    }
+                },
+
+                actions = {
+
+                    // Only displays the unhide button for hidden accounts.
+                    if (
+                        (canUnhide || isUnhiding) &&
+                        !uiState.isLoading &&
+                        uiState.username.isNotBlank()
+                    ) {
+                        IconButton(
+                            onClick = onUnhideUser,
+                            enabled = canUnhide &&
+                                !isUnhiding &&
+                                !isBlocking
+                        ) {
+                            if (isUnhiding) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = AppStyle.colors.accent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.VisibilityOff,
+                                    contentDescription = "Unhide posts",
+                                    tint = AppStyle.colors.textPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    // Block button
+                    if (
+                        (canBlock || isBlocking) &&
+                        !uiState.isLoading &&
+                        uiState.username.isNotBlank()
+                    ) {
+                        IconButton(
+                            onClick = {
+                                showBlockConfirmation = true
+                            },
+                            enabled = canBlock &&
+                                !isBlocking &&
+                                !isUnhiding
+                        ) {
+                            if (isBlocking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = AppStyle.colors.accent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Block,
+                                    contentDescription = "Block account",
+                                    tint = AppStyle.colors.textPrimary
+                                )
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -225,7 +440,7 @@ fun UserProfileScreenContent(
                 }
             }
 
-            // Observations count statistic
+            // Profile statistics
             item(span = { GridItemSpan(3) }) {
                 Row(
                     modifier = Modifier
@@ -235,11 +450,159 @@ fun UserProfileScreenContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ProfileStat(
-                        count = uiState.observations,
-                        label = "Observations"
+                        count = uiState.followerCount,
+                        label = "Followers",
+                        modifier = Modifier.clickable(
+                            enabled = canViewFollowLists,
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWERS)
+                            }
+                        )
                     )
+
+                    ProfileStat(
+                        count = uiState.followingCount,
+                        label = "Following",
+                        modifier = Modifier.clickable(
+                            enabled = canViewFollowLists,
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWING)
+                            }
+                        )
+                    )
+
+                    if (!uiState.journalPrivate) {
+                        uiState.verifiedSpecies?.let { verified ->
+                            ProfileStat(
+                                count = verified,
+                                label = "Verified species",
+                                modifier = Modifier.testTag("profile-verified-species")
+                            )
+                        }
+                    }
                 }
             }
+
+            // Species cards access
+            item(span = { GridItemSpan(3) }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = AppStyle.dimens.sm),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    when {
+                        uiState.journalPrivate -> Text(
+                            text = "This journal is private",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppStyle.colors.textSecondary,
+                            modifier = Modifier.testTag("profile-journal-private")
+                        )
+
+                        uiState.verifiedSpecies != null -> OutlinedButton(
+                            onClick = onOpenSpeciesCards,
+                            modifier = Modifier.testTag("species-cards-button")
+                        ) {
+                            Text("Species cards")
+                        }
+                    }
+                }
+            }
+
+            if (canFollow && !uiState.isLoading && uiState.errorMessage == null) {
+                item(span = { GridItemSpan(3) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppStyle.dimens.lg)
+                            .padding(top = AppStyle.dimens.md)
+                    ) {
+
+                        // Check whether the follow relationship has finished loading.
+                        val relationshipLoaded =
+                            uiState.isFollowing != null &&
+                                uiState.isFollowRequestPending != null
+
+                        // Display Following for approved followers.
+                        if (uiState.isFollowing == true) {
+                            OutlinedButton(
+                                onClick = onToggleFollow,
+                                enabled = relationshipLoaded &&
+                                    !uiState.isUpdatingFollow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Following")
+                            }
+
+                            // Display Requested while waiting for approval.
+                        } else if (uiState.isFollowRequestPending == true) {
+                            OutlinedButton(
+                                onClick = onToggleFollow,
+                                enabled = relationshipLoaded &&
+                                    !uiState.isUpdatingFollow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Requested")
+                            }
+
+                            // Display Follow if no relationship exists.
+                        } else {
+                            Button(
+                                onClick = onToggleFollow,
+                                enabled = canInteract &&
+                                    relationshipLoaded &&
+                                    !uiState.isUpdatingFollow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Follow")
+                            }
+                        }
+
+                        if (uiState.isFollowing == true) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = AppStyle.dimens.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Notify me about new posts",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AppStyle.colors.textPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+
+                                Switch(
+                                    checked = uiState.postNotificationsEnabled == true,
+                                    onCheckedChange = onPostNotificationsChange,
+                                    enabled =
+                                        uiState.postNotificationsEnabled != null &&
+                                            !uiState.isSavingPostNotifications &&
+                                            !uiState.isUpdatingFollow,
+                                )
+                            }
+
+                            uiState.postNotificationsErrorMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+
+                        // Display errors from follow-related operations.
+                        uiState.followErrorMessage?.let { message ->
+                            Text(
+                                text = message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+
 
             // Read-only Bio
             item(span = { GridItemSpan(3) }) {
@@ -263,21 +626,58 @@ fun UserProfileScreenContent(
                 }
             }
 
-            // Post divider
+
+            // Separate the profile information from the posts.
             item(span = { GridItemSpan(3) }) {
                 HorizontalDivider(color = AppStyle.colors.divider)
             }
 
-            // User's post thumbnails
-            items(
-                items = uiState.posts,
-                key = { post -> post.id }
-            ) { post ->
-                UserProfilePostThumbnail(
-                    post = post,
-                    onClick = { onPostClick(post) }
-                )
+            // Determine whether the viewer can see the user's posts.
+            val canViewPosts =
+                !uiState.targetAccountPrivate ||
+                    uiState.isFollowing == true
+
+            if (!canViewPosts) {
+
+                // Display a private-account message instead of post thumbnails.
+                item(span = { GridItemSpan(3) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AppStyle.dimens.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "This Account is Private",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AppStyle.colors.textPrimary
+                        )
+
+                        Text(
+                            text = "Follow this account to see their posts.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppStyle.colors.textSecondary,
+                            modifier = Modifier.padding(
+                                top = AppStyle.dimens.sm
+                            )
+                        )
+                    }
+                }
+
+            } else {
+
+                // Display posts for public accounts and approved followers.
+                items(
+                    items = uiState.posts,
+                    key = { post -> post.id }
+                ) { post ->
+                    UserProfilePostThumbnail(
+                        post = post,
+                        onClick = { onPostClick(post) }
+                    )
+                }
             }
+
 
             if (uiState.isLoadingPosts) {
                 item(span = { GridItemSpan(3) }) {
@@ -322,7 +722,7 @@ private fun UserProfilePostThumbnail(
 
         value = if (post.photoCount > 0) {
             try {
-                val bytes = photoLoader.load(post.id, 0)
+                val bytes = photoLoader.load(post.id, 0, post.photoCount)
                 if (bytes != null) UserProfileThumbnailState.Loaded(bytes) else UserProfileThumbnailState.Unavailable
             } catch (e: CancellationException) {
                 throw e
@@ -353,10 +753,10 @@ private fun UserProfilePostThumbnail(
             }
             photoState is UserProfileThumbnailState.Loaded -> {
                 val bytes = (photoState as UserProfileThumbnailState.Loaded).bytes
-                val request = remember(context, bytes, post.id) {
+                val request = remember(context, bytes, post.id, post.photoCount) {
                     ImageRequest.Builder(context)
                         .data(ByteBuffer.wrap(bytes))
-                        .memoryCacheKey("photo:${post.id}:0")
+                        .memoryCacheKey("photo:${post.id}:0:${post.photoCount}:${bytes.contentHashCode()}")
                         .build()
                 }
                 AsyncImage(

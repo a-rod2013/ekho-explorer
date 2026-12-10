@@ -1,5 +1,7 @@
 package com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.views
 
+import com.comp350sec001group2.ekhoexplorer.ui.pages.profilePage.viewmodels.FollowListType
+import androidx.compose.ui.platform.testTag
 import com.comp350sec001group2.ekhoexplorer.ui.components.AccountMenu
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -50,6 +53,7 @@ fun ProfileScreen(
     onSignOut: () -> Unit = {},
     onChangePassword: (() -> Unit)? = null,
     onRequestUsernameChange: (() -> Unit)? = null,
+    onOpenFollowList: (String, FollowListType) -> Unit = { _, _ -> },
     viewModel: ProfileViewModel = viewModel(
         factory = profileViewModelFactory
     )
@@ -115,7 +119,10 @@ fun ProfileScreen(
 
             onSignOut = onSignOut,
             onChangePassword = onChangePassword,
-            onRequestUsernameChange = onRequestUsernameChange
+            onRequestUsernameChange = onRequestUsernameChange,
+            onOpenFollowList = { listType ->
+                onOpenFollowList(uiState.username, listType)
+            }
         )
 
         // Displays the selected post in a dialog.
@@ -156,14 +163,13 @@ fun ProfileScreen(
             }
         }
 
-        // Opens comments separately from the post dialog.
         commentsPostId?.let { postId ->
             CommentsSheet(
                 postId = postId,
                 onDismiss = {
                     commentsPostId = null
                     viewModel.refreshUserPosts()
-                }
+                },
             )
         }
     }
@@ -180,7 +186,8 @@ fun ProfileScreenContent(
     onAvatarClick: () -> Unit = {},
     onSignOut: (() -> Unit)? = null,
     onChangePassword: (() -> Unit)? = null,
-    onRequestUsernameChange: (() -> Unit)? = null
+    onRequestUsernameChange: (() -> Unit)? = null,
+    onOpenFollowList: (FollowListType) -> Unit = {}
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -308,9 +315,32 @@ fun ProfileScreenContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ProfileStat(
-                        count = uiState.observations,
-                        label = "Observations"
+                        count = uiState.followerCount,
+                        label = "Followers",
+                        modifier = Modifier.clickable(
+                            enabled = !uiState.isLoading &&
+                                uiState.username.isNotBlank(),
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWERS)
+                            }
+                        )
                     )
+
+                    ProfileStat(
+                        count = uiState.followingCount,
+                        label = "Following",
+                        modifier = Modifier.clickable(
+                            enabled = !uiState.isLoading &&
+                                uiState.username.isNotBlank(),
+                            onClick = {
+                                onOpenFollowList(FollowListType.FOLLOWING)
+                            }
+                        )
+                    )
+
+                    uiState.verifiedSpecies?.let { verified ->
+                        ProfileStat(count = verified, label = "Verified species", modifier = Modifier.testTag("profile-verified-species"))
+                    }
 
 //                    ProfileStat(
 //                        count = uiState.species,
@@ -432,6 +462,53 @@ fun ProfileScreenContent(
                     }
                 }
             }
+
+            // Divider between profile information and published feed posts.
+            item(span = { GridItemSpan(3) }) {
+                HorizontalDivider(
+                    color = AppStyle.colors.divider
+                )
+            }
+
+            // Displays feed posts published by the account.
+            items(
+                items = uiState.posts,
+                key = { post -> post.id }
+            ) { post ->
+                ProfilePostThumbnail(
+                    post = post,
+                    onClick = {
+                        onPostClick(post)
+                    }
+                )
+            }
+
+            if (uiState.isLoadingPosts) {
+                item(span = { GridItemSpan(3) }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AppStyle.dimens.lg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = AppStyle.colors.accent
+                        )
+                    }
+                }
+            }
+
+            uiState.postsErrorMessage?.let { message ->
+                item(span = { GridItemSpan(3) }) {
+                    Text(
+                        text = message,
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         }
     }
 }
@@ -462,7 +539,7 @@ private fun ProfilePostThumbnail(
 
         value = if (post.photoCount > 0) {
             try {
-                val bytes = photoLoader.load(post.id, 0)
+                val bytes = photoLoader.load(post.id, 0, post.photoCount)
 
                 if (bytes != null) {
                     ThumbnailState.Loaded(bytes)
@@ -506,10 +583,10 @@ private fun ProfilePostThumbnail(
                 val bytes =
                     (photoState as ThumbnailState.Loaded).bytes
 
-                val request = remember(context, bytes, post.id) {
+                val request = remember(context, bytes, post.id, post.photoCount) {
                     ImageRequest.Builder(context)
                         .data(ByteBuffer.wrap(bytes))
-                        .memoryCacheKey("photo:${post.id}:0")
+                        .memoryCacheKey("photo:${post.id}:0:${post.photoCount}:${bytes.contentHashCode()}")
                         .build()
                 }
 
@@ -547,7 +624,7 @@ private fun ProfilePostThumbnail(
 
 @Composable
 fun ProfileStat(
-    count: Int,
+    count: Int?,
     label: String,
     modifier: Modifier = Modifier
 ) {
@@ -557,7 +634,7 @@ fun ProfileStat(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = count.toString(),
+            text = count?.toString() ?: "—",
             style = MaterialTheme.typography.titleLarge,
             color = AppStyle.colors.textPrimary
         )

@@ -12,14 +12,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreException
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Repositories.FeedRepository
-import com.comp350sec001group2.ekhoexplorer.Business.Journal.JournalCaptureStoring
+import com.comp350sec001group2.ekhoexplorer.Business.Cache.EhkoCache
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoErrorKind
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoException
 import com.comp350sec001group2.ekhoexplorer.Business.Photos.PhotoPreparer
 import com.comp350sec001group2.ekhoexplorer.EkhoApp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -27,7 +25,7 @@ class CameraViewModel(
     private val repository: FeedRepository,
     private val preparer: PhotoPreparer,
     private val resolver: ContentResolver,
-    private val journalStore: JournalCaptureStoring
+    private val currentOwnerId: () -> String? = { EhkoCache.activeUser.takeIf { it.isSignedIn }?.userId },
 ) : ViewModel() {
 
     var photoPath by mutableStateOf<String?>(null)
@@ -48,40 +46,24 @@ class CameraViewModel(
     var error by mutableStateOf<String?>(null)
         private set
 
-    var isSavingJournal by mutableStateOf(false)
-        private set
-
-    var journalSaved by mutableStateOf(false)
-        private set
-
-    var journalError by mutableStateOf<String?>(null)
-        private set
 
     private var captureOwnerId: String? = null
-    private var journalSession: JournalCaptureStoring.CaptureSession? = null
-    private var journalSave: Deferred<Unit>? = null
-    private var saveObserver: Job? = null
 
     fun updateCaption(value: String) {
         if (isPosting) {
             return
         }
         caption = value
-        saveJournal()
     }
 
     fun prepareCapture(path: String): Boolean {
-        if (isPosting || isSavingJournal) {
+        if (isPosting) {
             return false
         }
-        if (photoPath != null && !journalSaved) {
-            journalError = "Save this photo to the journal before retaking."
-            return false
-        }
-        val ownerId = journalStore.currentOwnerId()
+        val ownerId = currentOwnerId()
 
         if (ownerId == null) {
-            error = "Sign in before taking a journal photo."
+            error = "Sign in before taking a photo."
             return false
         }
 
@@ -106,17 +88,10 @@ class CameraViewModel(
             return
         }
 
-        // The preceding capture already has its own retained journal copy
         photoPath?.let { File(it).delete() }
 
         photoPath = path
         caption = ""
-        journalSession = null
-        journalSave = null
-        journalSaved = false
-        journalError = null
-
-        saveJournal()
     }
 
     fun captureFailed() {
@@ -124,88 +99,27 @@ class CameraViewModel(
         error = "Could not open the camera."
     }
 
-    fun retryJournalSave() {
-        if (!isPosting && !isSavingJournal) {
-            saveJournal()
-        }
-    }
-
-    private fun saveJournal() {
-        val path = photoPath ?: return
-        val ownerId = captureOwnerId ?: return
-
-        val session = try {
-            journalSession ?: journalStore.startCapture(
-                ownerId = ownerId,
-                photoUri = Uri.fromFile(File(path)),
-            ).also {
-                journalSession = it
-            }
-        } catch (failure: Exception) {
-            journalSaved = false
-            journalError = failure.message ?: "Could not save the journal entry."
-            return
-        }
-
-        val save = session.save(caption)
-        journalSave = save
-
-        isSavingJournal = true
-        journalSaved = false
-        journalError = null
-
-        // Cancel only old UI observer, not app-scope save.
-        saveObserver?.cancel()
-        saveObserver = viewModelScope.launch {
-            try {
-                save.await()
-                journalSaved = true
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (failure: Exception) {
-                journalError = failure.message ?: "Could not save the journal entry."
-            } finally {
-                isSavingJournal = false
-            }
-        }
-    }
     fun discardPhoto() {
-        if (isPosting || isSavingJournal) {
-            return
-        }
-        if (photoPath != null && !journalSaved) {
-            journalError = "Retry saving before closing this photo."
+        if (isPosting) {
             return
         }
 
-        // Delete the camera original; journal retains its imported copy
         photoPath?.let { File(it).delete() }
         photoPath = null
         caption = ""
         error = null
-        journalError = null
-        journalSaved = false
         captureOwnerId = null
-        journalSession = null
-        journalSave = null
     }
 
     fun postPhoto(uri: Uri) {
-        if (isPosting || posted || isSavingJournal) {
+        if (isPosting || posted) {
             return
         }
 
         val ownerId = captureOwnerId
 
-        if (ownerId == null || journalStore.currentOwnerId() != ownerId) {
+        if (ownerId == null || currentOwnerId() != ownerId) {
             error = "Sign in with the account that captured this photo."
-            return
-        }
-
-        val savedDraft = journalSave
-
-        if (!journalSaved || savedDraft == null) {
-            journalError = "Save the journal entry before posting."
             return
         }
 
@@ -216,8 +130,6 @@ class CameraViewModel(
 
         viewModelScope.launch {
             try {
-                savedDraft.await()
-
                 val sources = listOf(
                     {
                         resolver.openInputStream(uri)
@@ -230,7 +142,7 @@ class CameraViewModel(
 
                 val prepared = preparer.prepare(sources)
 
-                check(journalStore.currentOwnerId() == ownerId) {
+                check(currentOwnerId() == ownerId) {
                     "The singed-in account changed before posting."
                 }
 
@@ -279,7 +191,6 @@ val cameraViewModelFactory = viewModelFactory {
             repository = app.container.feedRepository,
             preparer = app.container.photoPreparer,
             resolver = app.contentResolver,
-            journalStore = app.container.journalCaptureStoring,
         )
     }
 }

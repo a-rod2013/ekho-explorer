@@ -3,9 +3,14 @@
   xmlns:tools="http://schemas.android.com/tools">
 
   <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- Allows observations to use the phone's location -->
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
   <application
     android:allowBackup="true"
@@ -31,6 +36,11 @@
       </intent-filter>
 
     </activity>
+
+    <service
+      android:name=".Business.Trails.TrailRecordingService"
+      android:exported="false"
+      android:foregroundServiceType="location" />
 
     <!-- Allows the camera to save observation photos -->
     <provider

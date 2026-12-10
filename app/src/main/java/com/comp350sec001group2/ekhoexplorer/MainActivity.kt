@@ -12,17 +12,37 @@ import com.comp350sec001group2.ekhoexplorer.ui.navigation.views.AppNavigation
 import com.comp350sec001group2.ekhoexplorer.ui.theme.EkhoExplorerTheme
 import com.comp350sec001group2.ekhoexplorer.ui.theme.ThemeMode
 import com.comp350sec001group2.ekhoexplorer.ui.theme.isDark
+import androidx.compose.runtime.remember
+import com.comp350sec001group2.ekhoexplorer.Business.Settings.ThemePreferenceStore
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
-            var isDarkTheme by rememberSaveable() { mutableStateOf(ThemeMode.SYSTEM) }
+            // Accesses the persistent theme preferences.
+            val themePreferenceStore = remember {
+                ThemePreferenceStore(applicationContext)
+            }
 
-            EkhoExplorerTheme(darkTheme = isDarkTheme.isDark()) {
-                AppNavigation()
+            // Initializes the theme using the saved preference.
+            var themeMode by rememberSaveable {
+                mutableStateOf(themePreferenceStore.getThemeMode())
+            }
+
+            // Applies the selected theme throughout the application.
+            EkhoExplorerTheme(
+                darkTheme = themeMode.isDark()
+            ) {
+                AppNavigation(
+                    themeMode = themeMode,
+                    onThemeModeChange = { newMode ->
+                        themeMode = newMode
+                        themePreferenceStore.setThemeMode(newMode)
+                    }
+                )
             }
         }
     }

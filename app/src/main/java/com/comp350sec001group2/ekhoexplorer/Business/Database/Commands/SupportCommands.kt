@@ -9,6 +9,9 @@ import com.comp350sec001group2.ekhoexplorer.Business.Database.FirestoreQuery
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.SupportRequestFields
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UsernameChangeRequest
 import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.UsernameChangeRequestMapper
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.BanAppealRequest
+import com.comp350sec001group2.ekhoexplorer.Business.Database.Models.BanAppealRequestMapper
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.FieldValue
 import kotlinx.coroutines.tasks.await
 
@@ -40,6 +43,51 @@ class RequestUsernameChangeCommand(
                 SupportRequestFields.STATUS to "pending",
                 SupportRequestFields.CREATED_AT to FieldValue.serverTimestamp(),
             ),
+        ).await()
+    }
+}
+
+
+class GetBanAppealRequestQuery(
+    private val userId: String,
+    private val banActionId: String,
+) : FirestoreQuery<BanAppealRequest?>() {
+    override suspend fun run(db: FirestoreContext): BanAppealRequest? =
+        db.getDocument(
+            db.document(
+                SupportRequestFields.COLLECTION,
+                SupportRequestFields.banAppealId(userId, banActionId)
+            ),
+            BanAppealRequestMapper,
+            Source.SERVER,
+        )
+}
+
+class RequestBanAppealCommand(
+    private val userId: String,
+    private val banActionId: String,
+    private val reason: String,
+) : FirestoreCommand<Unit>() {
+    override suspend fun run(db: FirestoreContext) {
+        if (banActionId.isBlank() || reason.trim().length !in 1..500) {
+            throw FirestoreException(
+                FirestoreErrorKind.INVALID_ARGUMENT,
+                "Invalid ban appeal request"
+            )
+        }
+
+        db.document(
+            SupportRequestFields.COLLECTION,
+            SupportRequestFields.banAppealId(userId, banActionId)
+        ).set(
+            mapOf(
+                SupportRequestFields.USER_ID to userId,
+                SupportRequestFields.TYPE to SupportRequestFields.TYPE_BAN_APPEAL,
+                SupportRequestFields.BAN_ACTION_ID to banActionId,
+                SupportRequestFields.REASON to reason.trim(),
+                SupportRequestFields.STATUS to "pending",
+                SupportRequestFields.CREATED_AT to FieldValue.serverTimestamp(),
+            )
         ).await()
     }
 }
