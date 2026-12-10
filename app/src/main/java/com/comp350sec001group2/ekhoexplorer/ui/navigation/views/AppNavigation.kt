@@ -184,6 +184,12 @@ private fun AppNavHost(
         viewModel(factory = com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.journalPrivacyViewModelFactory)
     val privacyState by privacyViewModel.state.collectAsStateWithLifecycle()
 
+    val devViewModel: com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.DevDataViewModel =
+        viewModel(factory = com.comp350sec001group2.ekhoexplorer.ui.pages.journal.viewmodels.devDataViewModelFactory)
+    val devState by devViewModel.state.collectAsStateWithLifecycle()
+    val appInfo = androidx.compose.ui.platform.LocalContext.current.applicationInfo
+    val isDebugBuild = (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     var showSpeciesSearch by remember { mutableStateOf(false) }
     var showMapSearch by remember { mutableStateOf(false) }
     var showMapFilters by remember { mutableStateOf(false) }
@@ -694,6 +700,19 @@ private fun AppNavHost(
 
                 composable(Screen.Settings.destination) {
                     SettingsScreen(
+                        dev = if (isDebugBuild) {
+                            com.comp350sec001group2.ekhoexplorer.ui.components.DevMenuSettings(
+                                busy = devState.busy,
+                                status = devState.status,
+                                message = devState.message,
+                                onReset = devViewModel::onReset,
+                                onClear = devViewModel::onClear,
+                                onMessageShown = devViewModel::onMessageShown
+                            )
+                        } else {
+                            null
+                        },
+
                         journal = JournalMenuSettings(
                             journalPrivate = privacyState.journalPrivate,
                             busy = privacyState.busy,

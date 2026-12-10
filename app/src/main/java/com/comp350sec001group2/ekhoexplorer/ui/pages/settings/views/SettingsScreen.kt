@@ -47,6 +47,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.comp350sec001group2.ekhoexplorer.ui.navigation.models.Screen
 import com.comp350sec001group2.ekhoexplorer.ui.theme.AppStyle
+import com.comp350sec001group2.ekhoexplorer.ui.components.DevMenuSettings
+import androidx.compose.material.icons.filled.Refresh
 
 @Composable
 fun SettingsScreen(
@@ -64,9 +66,12 @@ fun SettingsScreen(
     accountPrivacyError: String? = null,
     onRetryAccountPrivacy: (() -> Unit)? = null,
     onAdminDashboard: (() -> Unit)? = null,
-    onOpenBlockedUsers: () -> Unit = {}
+    onOpenBlockedUsers: () -> Unit = {},
+    dev: DevMenuSettings? = null
 ) {
     var showSignOutConfirmation by remember { mutableStateOf(false) }
+    var confirmingReset by remember { mutableStateOf(false) }
+    var confirmingWipe by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     val contributors = listOf(
         "Luis Corral",
@@ -186,6 +191,31 @@ fun SettingsScreen(
                 onOpenBlockedUsers = onOpenBlockedUsers
             )
 
+            // Developer tools for debug builds
+            if (dev != null) {
+                HorizontalDivider(color = colors.divider)
+
+                SettingsSectionTitle("Developer tools")
+
+                SettingsItem(
+                    title = "Reset with sample data",
+                    icon = Icons.Filled.Refresh,
+                    onClick = {
+                        if (!dev.busy) confirmingReset = true
+                    },
+                    showChevron = false
+                )
+
+                SettingsItem(
+                    title = "Clear my data",
+                    icon = Icons.Filled.DeleteOutline,
+                    onClick = {
+                        if (!dev.busy) confirmingWipe = true
+                    },
+                    showChevron = false
+                )
+            }
+
             // About the application
             HorizontalDivider(color = colors.divider)
 
@@ -230,6 +260,72 @@ fun SettingsScreen(
 
 
 
+    }
+    if (dev != null) {
+        if (confirmingReset) {
+            AlertDialog(
+                onDismissRequest = { confirmingReset = false },
+                title = { Text("Reset with sample data?") },
+                text = {
+                    Text("This deletes all of your cards, observations, notes, map pins and posts, then adds sample ones. It needs internet and takes about a minute.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmingReset = false
+                            dev.onReset()
+                        }
+                    ) { Text("Reset") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { confirmingReset = false }
+                    ) { Text("Cancel") }
+                }
+            )
+        }
+
+        if (confirmingWipe) {
+            AlertDialog(
+                onDismissRequest = { confirmingWipe = false },
+                title = { Text("Clear your data?") },
+                text = {
+                    Text("This deletes all of your cards, observations, notes, map pins and posts. Nothing is added back.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmingWipe = false
+                            dev.onClear()
+                        }
+                    ) { Text("Clear") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { confirmingWipe = false }
+                    ) { Text("Cancel") }
+                }
+            )
+        }
+
+        if (dev.busy) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Working") },
+                text = { Text(dev.status ?: "") },
+                confirmButton = {}
+            )
+        } else if (dev.message != null) {
+            AlertDialog(
+                onDismissRequest = dev.onMessageShown,
+                text = { Text(dev.message) },
+                confirmButton = {
+                    TextButton(onClick = dev.onMessageShown) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
     }
 
     // Displays sign-out confirmation behavior

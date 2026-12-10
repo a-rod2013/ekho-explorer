@@ -30,6 +30,15 @@ data class JournalMenuSettings(
     val onMessageShown: () -> Unit,
 )
 
+data class DevMenuSettings(
+    val busy: Boolean,
+    val status: String?,
+    val message: String?,
+    val onReset: () -> Unit,
+    val onClear: () -> Unit,
+    val onMessageShown: () -> Unit,
+)
+
 @Composable
 fun AccountMenu(
     username: String,
